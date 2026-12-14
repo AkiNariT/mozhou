@@ -27,6 +27,14 @@ public sealed class SingleFileDocument
         return Read(database, name);
     }
 
+    internal byte[]? ReadStoredHistory(string name)
+    {
+        ValidateName(name);
+        if (!name.StartsWith("backups/", StringComparison.Ordinal)) throw new InvalidDataException("请选择保存历史。");
+        using var database = OpenValidated(false);
+        return Read(database, name, decode: false);
+    }
+
     internal byte[]? ReadChat(Action<byte[]?> verifyBook)
     {
         using var database = OpenValidated(false);
@@ -57,39 +65,68 @@ public sealed class SingleFileDocument
     internal void WriteChat(byte[] bytes, byte[]? expectedChat, Action<byte[]?> verifyBook)
         => WriteFilesCore(new Dictionary<string, byte[]?> { [ChatName] = bytes }, null, false, expectedChat, true, verifyBook);
 
+    internal void WriteProject(IReadOnlyDictionary<string, byte[]?> changes, ProjectImageStore.PendingImage[] images, byte[]? expected = null)
+        => WriteFilesCore(changes, expected, expected != null, null, false, null, images);
+
     private void WriteFilesCore(IReadOnlyDictionary<string, byte[]?> changes, byte[]? expectedProject, bool checkProject,
-        byte[]? expectedChat, bool checkChat, Action<byte[]?>? verifyBook)
+        byte[]? expectedChat, bool checkChat, Action<byte[]?>? verifyBook, ProjectImageStore.PendingImage[]? images = null)
     {
         ArgumentNullException.ThrowIfNull(changes);
         // Validate the complete change set before acquiring the writer lock or modifying any row.
         foreach (var (name, bytes) in changes) { ValidateName(name); if (bytes is not null) ValidateLength(name, bytes.Length); }
         // Compress before BEGIN IMMEDIATE so other windows can keep writing while we prepare the snapshot.
-        var prepared = changes.Select(item => (item.Key, Bytes: item.Value is null ? null : HistoryStorage.Encode(item.Key, item.Value))).ToArray();
+        using var encoder = new HistoryStorage.Encoder();
+        var prepared = changes.Select(item => (item.Key, Bytes: item.Value is null ? (ArraySegment<byte>?)null : encoder.Encode(item.Key, item.Value))).ToArray();
         using var database = OpenValidated(true);
         // The path may have been replaced after the editor loaded it. Check the exact transaction being written.
         verifyBook?.Invoke(Read(database, ProjectName));
-        if (checkProject && !Same(expectedProject, Read(database, ProjectName)))
+        if (checkProject && !Matches(database, ProjectName, expectedProject))
             throw new ConflictException("小说已被其他窗口修改，请重新打开后再保存。");
-        if (checkChat && !Same(expectedChat, Read(database, ChatName)))
+        if (checkChat && !Matches(database, ChatName, expectedChat))
             throw new ConflictException("小说对话已被其他窗口修改，请重新打开后再保存。");
-        ValidateUniqueNames(database, changes);
+        ValidateUniqueNames(database, changes, images);
         foreach (var (name, bytes) in prepared)
         {
             using var statement = database.Prepare(bytes is null
                 ? "DELETE FROM files WHERE name=?1"
                 : "INSERT INTO files(name,content) VALUES(?1,?2) ON CONFLICT(name) DO UPDATE SET content=excluded.content");
             statement.BindText(1, name);
-            if (bytes is not null) statement.BindBlob(2, bytes);
+            if (bytes is { } content) statement.BindBlob(2, content.Array!, content.Count);
             statement.Step();
         }
+        WriteImages(database, images);
         database.Execute("COMMIT");
+    }
+
+    private static void WriteImages(NativeSqlite database, ProjectImageStore.PendingImage[]? images)
+    {
+        if (images == null || images.Length == 0) return;
+        foreach (var image in images)
+        {
+            ValidateName(image.Name);
+            ValidateLength(image.Name, image.Length);
+        }
+        // One reusable buffer per batch. SQLite copies exactly the bound prefix before
+        // the next file is read. Any read, integrity or insert failure rolls back the batch.
+        var buffer = new byte[images.Max(image => image.Length)];
+        foreach (var image in images)
+        {
+            image.ReadInto(buffer);
+            using var row = database.Prepare("INSERT INTO files(name,content) VALUES(?1,?2)");
+            row.BindText(1, image.Name);
+            row.BindBlob(2, buffer, image.Length);
+            row.Step();
+        }
     }
 
     public static void CreateNew(string path, IEnumerable<KeyValuePair<string, byte[]>> files)
         => CreateNew(path, files, null);
 
+    internal static void CreateProject(string path, IEnumerable<KeyValuePair<string, byte[]>> files, ProjectImageStore.PendingImage[] images)
+        => CreateNew(path, files, null, images);
+
     private static void CreateNew(string path, IEnumerable<KeyValuePair<string, byte[]>> files,
-        Action<SingleFileDocument>? prepareSnapshot)
+        Action<SingleFileDocument>? prepareSnapshot, ProjectImageStore.PendingImage[]? images = null)
     {
         ArgumentNullException.ThrowIfNull(files);
         var destination = NewDestination(path, true);
@@ -111,8 +148,11 @@ public sealed class SingleFileDocument
                     if (bytes is null) throw new InvalidDataException("小说容器文件内容不能为空引用。");
                     ValidateLength(name, bytes.Length);
                     using var statement = database.Prepare("INSERT INTO files(name,content) VALUES(?1,?2)");
-                    statement.BindText(1, name); statement.BindBlob(2, HistoryStorage.Encode(name, bytes)); statement.Step();
+                    using var encoder = new HistoryStorage.Encoder();
+                    var content = encoder.Encode(name, bytes);
+                    statement.BindText(1, name); statement.BindBlob(2, content.Array!, content.Count); statement.Step();
                 }
+                WriteImages(database, images);
                 database.Execute("COMMIT");
             }
             prepareSnapshot?.Invoke(new SingleFileDocument(temporary));
@@ -220,7 +260,7 @@ public sealed class SingleFileDocument
         if (!table || !index) throw new InvalidDataException("小说容器缺少必要数据表。");
     }
 
-    private static byte[]? Read(NativeSqlite database, string name)
+    private static byte[]? Read(NativeSqlite database, string name, bool decode = true)
     {
         using var statement = database.Prepare("SELECT length(content),content FROM files WHERE name=?1");
         statement.BindText(1, name);
@@ -228,17 +268,28 @@ public sealed class SingleFileDocument
         ValidateLength(name, statement.Integer(0));
         var bytes = statement.Blob(1, MaximumBytes(name));
         if (statement.Step()) throw new InvalidDataException("小说容器包含重复文件名。");
-        return HistoryStorage.Decode(name, bytes);
+        return decode ? HistoryStorage.Decode(name, bytes) : bytes;
     }
 
-    private static void ValidateUniqueNames(NativeSqlite database, IReadOnlyDictionary<string, byte[]?> changes)
+    private static bool Matches(NativeSqlite database, string name, byte[]? expected)
+    {
+        using var row = database.Prepare("SELECT length(content),content FROM files WHERE name=?1");
+        row.BindText(1, name);
+        if (!row.Step()) return expected == null;
+        ValidateLength(name, row.Integer(0));
+        return expected != null && row.BlobEquals(1, expected);
+    }
+
+    private static void ValidateUniqueNames(NativeSqlite database, IReadOnlyDictionary<string, byte[]?> changes,
+        ProjectImageStore.PendingImage[]? images)
     {
         // Root names are canonical. History and legacy image suffixes may preserve original casing.
         // Check only changed namespaces using the PK index; saving prose never loads image BLOBs.
         foreach (var prefix in new[] { "backups/", "assets/images/" })
         {
             var scoped = changes.Where(item => item.Key.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
-            if (scoped.Length == 0) continue;
+            bool addingImages = prefix == "assets/images/" && images is { Length: > 0 };
+            if (scoped.Length == 0 && !addingImages) continue;
             var replaced = new HashSet<string>(scoped.Select(item => item.Key), StringComparer.Ordinal);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using var rows = database.Prepare("SELECT name FROM files WHERE name>=?1 AND name<?2");
@@ -250,10 +301,12 @@ public sealed class SingleFileDocument
             }
             foreach (var (name, bytes) in scoped)
                 if (bytes is not null && !names.Add(name)) throw new InvalidDataException("小说容器包含重复文件名。");
+            if (addingImages)
+                foreach (var image in images!)
+                    if (!names.Add(image.Name)) throw new InvalidDataException("小说容器包含重复图片文件名。");
         }
     }
 
-    private static bool Same(byte[]? first, byte[]? second) => first is null ? second is null : second is not null && first.AsSpan().SequenceEqual(second);
     private static int MaximumBytes(string name) => name.StartsWith("assets/images/", StringComparison.Ordinal) ? MaximumImageBytes : MaximumJsonBytes;
     private static void ValidateLength(string name, long length)
     {

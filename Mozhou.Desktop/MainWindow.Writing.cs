@@ -16,7 +16,7 @@ public partial class MainWindow
         _pendingWords.Clear();
         _ledger = new WritingLedger(SettingsStore.DataRoot, path, id);
         _totals = new(); _statsWarning = null;
-        try { _totals = _ledger.Read(); }
+        try { _totals = _ledger.Resume(); }
         catch (Exception ex) { _statsWarning = ex.Message; }
     }
 
@@ -32,17 +32,30 @@ public partial class MainWindow
     // already have changed the pending total while the background writer was running.
     private void SaveWritingProgress(Dictionary<DateOnly,long> saved)
     {
-        if (_ledger == null || saved.Count == 0) return;
+        if (_ledger == null || (saved.Count == 0 && _statsWarning == null)) return;
         try
         {
-            _totals = _ledger.Update(saved); _statsWarning = null;
-            foreach (var (day, delta) in saved)
-            {
-                var left = _pendingWords.GetValueOrDefault(day) - delta;
-                if (left == 0) _pendingWords.Remove(day); else _pendingWords[day] = left;
-            }
+            _totals = saved.Count == 0 ? _ledger.Resume() : _ledger.Update(saved);
+            _statsWarning = null;
         }
-        catch (Exception ex) { _statsWarning = ex.Message; }
+        catch (Exception ex)
+        {
+            _statsWarning = ex.Message;
+            try { _ledger.Defer(saved); }
+            catch (Exception queueError)
+            {
+                _statsWarning += "\n无法暂存统计，请检查本机资料目录：" + queueError.Message;
+                UpdateGoalDisplay();
+                return;
+            }
+            // The batch is now durable. Display it locally until the shared ledger can be refreshed.
+            foreach (var (day, delta) in saved) _totals.Days[day] = _totals.Net(day) + delta;
+        }
+        foreach (var (day, delta) in saved)
+        {
+            var left = _pendingWords.GetValueOrDefault(day) - delta;
+            if (left == 0) _pendingWords.Remove(day); else _pendingWords[day] = left;
+        }
         UpdateGoalDisplay();
     }
 
@@ -67,7 +80,7 @@ public partial class MainWindow
         {
             if (_pendingWords.Count > 0) SaveWritingProgress(new(_pendingWords));
             if (_pendingWords.Count > 0) throw new InvalidOperationException(_statsWarning);
-            _totals = _ledger.Read(); _statsWarning = null; UpdateGoalDisplay();
+            _totals = _ledger.Resume(); _statsWarning = null; UpdateGoalDisplay();
             var window = new WritingGoalsWindow(_totals, _statistics.GetChapterWordCount(_project), LocalDay) { Owner = this };
             if (window.ShowDialog() == true)
             {

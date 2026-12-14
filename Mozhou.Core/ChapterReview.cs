@@ -1,7 +1,15 @@
+using System.Security.Cryptography;
+
 namespace Mozhou.Core;
 
 public sealed partial class ProjectStore
 {
+    // A recent comparison normally uses the default archive and two user selections.
+    // Keep only immutable text projections and bound both count and estimated size.
+    private sealed record Preview(string Digest, string BookId, IReadOnlyList<ChapterText> Chapters, long Size);
+    private readonly List<Preview> _previews = [];
+    private const int PreviewBudget = 20 * 1024 * 1024;
+
     // Unlike restore, inspecting the text neither changes the active model and its
     // optimistic baseline nor requires old image files to be present.
     public IReadOnlyList<ChapterText> ReadChapterHistory(string name)
@@ -10,12 +18,40 @@ public sealed partial class ProjectStore
         SingleFileDocument.ValidateName(name);
         if (!name.StartsWith("backups/", StringComparison.Ordinal)) throw new InvalidDataException("请选择保存历史。");
         if (_baseline == null) throw new InvalidOperationException("请先打开书稿。");
+        // Still read and fingerprint the exact stored bytes: a different window may
+        // remove or replace an archive, even under the same name and timestamp.
         var bytes = IsDocument
-            ? new SingleFileDocument(Location).ReadFile(name) ?? throw new FileNotFoundException("历史版本已不存在。")
+            ? new SingleFileDocument(Location).ReadStoredHistory(name) ?? throw new FileNotFoundException("历史版本已不存在。")
             : ReadLegacyHistory(name);
-        var archived = Parse(bytes);
+        var digest = Convert.ToHexString(SHA256.HashData(bytes));
+        lock (_previews)
+        {
+            var hit = _previews.Find(x => x.Digest == digest);
+            if (hit != null)
+            {
+                EnsureProjectId(hit.BookId);
+                _previews.Remove(hit);
+                _previews.Add(hit);
+                return hit.Chapters;
+            }
+        }
+        var archived = Parse(IsDocument ? HistoryStorage.Decode(name, bytes) : bytes);
         EnsureProjectId(archived.Id);
-        return ChapterReview.Capture(archived);
+        var chapters = ChapterReview.Capture(archived);
+        long size = chapters.Sum(c => 256L + 2L * (c.Id.Length + c.Title.Length + c.Group.Length +
+            c.Summary.Length + c.Tags.Length + c.Content.Length));
+        if (size <= PreviewBudget)
+        {
+            lock (_previews)
+            {
+                ThrowIfDisposed();
+                _previews.RemoveAll(x => x.Digest == digest);
+                while (_previews.Count >= 3 || _previews.Sum(x => x.Size) + size > PreviewBudget)
+                    _previews.RemoveAt(0);
+                _previews.Add(new(digest, archived.Id, chapters, size));
+            }
+        }
+        return chapters;
     }
 }
 
@@ -59,8 +95,8 @@ public sealed record ChapterLine(string Field, int? OldNumber, int? NewNumber, s
 public static class ChapterReview
 {
     public static IReadOnlyList<ChapterText> Capture(NovelProject book) =>
-        book.Entries.Where(x => x.Kind == "chapter")
-            .Select((x,i) => new ChapterText(x.Id,i+1,x.Title,x.Group,x.Summary,x.Tags,x.Content)).ToArray();
+        Array.AsReadOnly(book.Entries.Where(x => x.Kind == "chapter")
+            .Select((x,i) => new ChapterText(x.Id,i+1,x.Title,x.Group,x.Summary,x.Tags,x.Content)).ToArray());
 
     public static List<ChapterPair> Pair(IReadOnlyList<ChapterText> left, IReadOnlyList<ChapterText> right)
     {

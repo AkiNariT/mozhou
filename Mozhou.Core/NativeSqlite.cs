@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -103,10 +104,12 @@ internal sealed class NativeSqlite : IDisposable
             var bytes = Utf8.GetBytes(value + '\0');
             database.Check(Native.BindText(handle, index, bytes, bytes.Length - 1, new IntPtr(-1))); // SQLITE_TRANSIENT
         }
-        internal void BindBlob(int index, byte[] value)
+        internal void BindBlob(int index, byte[] value) => BindBlob(index, value, value.Length);
+        internal void BindBlob(int index, byte[] value, int length)
         {
+            if ((uint)length > (uint)value.Length) throw new ArgumentOutOfRangeException(nameof(length));
             // A null data pointer means SQL NULL, even at length zero. zeroblob preserves an empty BLOB.
-            database.Check(value.Length == 0 ? Native.BindZeroBlob(handle, index, 0) : Native.BindBlob(handle, index, value, value.Length, new IntPtr(-1)));
+            database.Check(length == 0 ? Native.BindZeroBlob(handle, index, 0) : Native.BindBlob(handle, index, value, length, new IntPtr(-1)));
         }
         internal bool Step()
         {
@@ -131,6 +134,28 @@ internal sealed class NativeSqlite : IDisposable
             var bytes = new byte[count]; Marshal.Copy(pointer, bytes, 0, count); GC.KeepAlive(handle);
             try { return Utf8.GetString(bytes); }
             catch (DecoderFallbackException ex) { throw new InvalidDataException("小说容器包含无效 UTF-8 路径。", ex); }
+        }
+        // Compare inside the open statement, without making a second full managed manuscript.
+        internal bool BlobEquals(int column, byte[] expected)
+        {
+            if (Native.ColumnType(handle, column) != 4) throw new InvalidDataException("小说容器内容字段不是二进制数据。");
+            var count = Native.ColumnBytes(handle, column);
+            if (count != expected.Length) return false;
+            if (count == 0) return true;
+            var pointer = Native.ColumnBlob(handle, column);
+            if (pointer == IntPtr.Zero) throw new IOException("无法读取小说容器内容。");
+            var buffer = ArrayPool<byte>.Shared.Rent(Math.Min(count, 64 * 1024));
+            try
+            {
+                for (int offset = 0; offset < count; offset += buffer.Length)
+                {
+                    int length = Math.Min(buffer.Length, count - offset);
+                    Marshal.Copy(pointer + offset, buffer, 0, length);
+                    if (!expected.AsSpan(offset, length).SequenceEqual(buffer.AsSpan(0, length))) return false;
+                }
+                return true;
+            }
+            finally { GC.KeepAlive(handle); ArrayPool<byte>.Shared.Return(buffer); }
         }
         internal byte[] Blob(int column, int maximumBytes)
         {

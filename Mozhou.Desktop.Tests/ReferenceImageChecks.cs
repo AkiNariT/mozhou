@@ -142,7 +142,8 @@ internal static class ReferenceImageChecks
         using (var seed = new ProjectStore(location))
         {
             var person = new NovelEntry { Kind = "character", Title = "Alpha", Content = "Sample" };
-            for (int i = 0; i < 10; i++) person.Images.Add(seed.Images.Import(source));
+            for (int i = 0; i < 32; i++) person.Images.Add(seed.Images.Import(source));
+            person.Images[^1].LookName = "末张";
             seed.Save(new NovelProject { Entries = [new NovelEntry(), person] });
         }
         var window = new MainWindow(null);
@@ -171,17 +172,36 @@ internal static class ReferenceImageChecks
             var cache = Path.Combine(store.Folder, "assets", "images");
             // The detached test window never raises IsVisibleChanged. Exercise the
             // actual thumbnail loader with the viewport measured by WPF.
-            var strip = (ScrollViewer)gallery.FindName("ImageStrip");
-            var cards = ((ItemsControl)gallery.FindName("ImageList")).Items;
+            var list = (ItemsControl)gallery.FindName("ImageList");
+            var strip = (ScrollViewer)list.Template.FindName("ImageStrip", list);
+            var cards = list.Items;
+            var last = cards.Count - 1;
+            bool Realized(int index) => list.ItemContainerGenerator.ContainerFromIndex(index) != null;
             bool HasPixels(int index) => cards[index].GetType().GetProperty("Thumbnail")!.GetValue(cards[index]) is BitmapSource;
             Invoke(gallery, "LoadThumbnails");
-            check(HasPixels(0) && !HasPixels(9) && Directory.GetFiles(cache).Length < 10,
+            check(Realized(0) && !Realized(last) && Enumerable.Range(0, cards.Count).Count(Realized) < cards.Count / 2,
+                "the gallery creates controls only around the viewport");
+            check(HasPixels(0) && !HasPixels(last) && Directory.GetFiles(cache).Length < 10,
                 "the gallery decodes visible pictures and defers offscreen images");
+            strip.ScrollToHorizontalOffset(strip.ScrollableWidth / 2); grid.UpdateLayout();
+            Invoke(gallery, "LoadThumbnails");
+            check(Realized(16) && HasPixels(16) && !Realized(0) && !HasPixels(0),
+                "scrolling to the middle recycles earlier cards and decodes the visible images");
             strip.ScrollToRightEnd(); grid.UpdateLayout();
             Invoke(gallery, "LoadThumbnails");
-            check(!HasPixels(0) && HasPixels(9), "scrolling loads newly visible images and releases old thumbnails");
+            check(!HasPixels(0) && HasPixels(last) && Realized(last), "scrolling loads newly visible images and releases old thumbnails");
             ((Expander)gallery.FindName("ImagesExpander")).IsExpanded = false;
-            check(!HasPixels(9), "collapsing the gallery releases the last visible thumbnail");
+            check(!HasPixels(last), "collapsing the gallery releases the last visible thumbnail");
+            ((Expander)gallery.FindName("ImagesExpander")).IsExpanded = true;
+            var look = (ComboBox)gallery.FindName("LookFilter");
+            look.SelectedIndex = 2; grid.UpdateLayout();
+            Invoke(gallery, "LoadThumbnails");
+            check(cards.Count == 1 && Realized(0) && HasPixels(0) && strip.HorizontalOffset == 0,
+                "filtering at the end of the gallery shows the single match at the left edge");
+            look.SelectedIndex = 0; grid.UpdateLayout();
+            Invoke(gallery, "LoadThumbnails");
+            check(cards.Count == 32 && Realized(0) && HasPixels(0) && !Realized(last),
+                "clearing the filter resets the viewport without realizing all cards");
         }
         finally { window.Close(); }
     }

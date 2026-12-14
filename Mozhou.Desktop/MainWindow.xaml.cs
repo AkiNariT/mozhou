@@ -50,6 +50,8 @@ public partial class MainWindow : Window
             if (MessageBox.Show(this, "小说内容无法读取，但发现了上一次保存的备份。\n是否恢复该备份？恢复前的内容会保留在保存历史中。\n\n原因：" + ex.Message, "恢复小说备份", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) throw;
             project = store.RestorePrevious();
         }
+        // Keep the editor intact until loading the replacement has succeeded.
+        if (_store != null) DetachBookViews();
         CloseReferencePreview();
         _store?.Dispose();
         _store = store; _project = project; _selected = null; _dirty = false; _section = "chapter";
@@ -195,7 +197,7 @@ public partial class MainWindow : Window
         if (!FinishAutoSave()) return false;
         if (_store == null) return true;
         // A previous manuscript save succeeded while the local ledger was busy.
-        if (!_dirty && _pendingWords.Count > 0) SaveWritingProgress(new(_pendingWords));
+        if (!_dirty && (_pendingWords.Count > 0 || _statsWarning != null)) SaveWritingProgress(new(_pendingWords));
         if (_dirty) try
         {
             _project.UpdatedAt = DateTimeOffset.Now; _store.Save(_project); _dirty = false;

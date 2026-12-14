@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace Mozhou.Core;
 
 public sealed class ProjectImageStore(string folder)
@@ -5,7 +7,7 @@ public sealed class ProjectImageStore(string folder)
     private const string ImagePrefix = "assets/images/";
     private readonly string? _documentPath;
     private readonly object _gate = new();
-    private readonly Dictionary<string, byte[]> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PendingImage> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _materialized = new(StringComparer.OrdinalIgnoreCase);
     private bool _ownsCache, _disposed;
     public const long MaximumImportBytes = 25L * 1024 * 1024;
@@ -18,7 +20,26 @@ public sealed class ProjectImageStore(string folder)
 
     public EntryImage Import(string sourcePath) => ImportBatch([sourcePath])[0];
 
-    private sealed record StagedImage(EntryImage Image, string TempPath, string FinalPath, byte[]? Bytes);
+    private sealed record StagedImage(EntryImage Image, string TempPath, string FinalPath, PendingImage? Pending);
+
+    // The cache file is also the staging file. Keep only its identity in memory. A changed
+    // or missing file must abort the transaction, never silently substitute another image.
+    internal sealed class PendingImage(string name, string path, int length, byte[] digest)
+    {
+        internal string Name { get; } = name;
+        internal int Length { get; } = length;
+
+        internal void ReadInto(byte[] buffer)
+        {
+            RejectLink(path);
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var content = buffer.AsSpan(0, Length);
+            if (file.Length != Length) throw new InvalidDataException("暂存的参考图大小已改变，请重新导入。");
+            file.ReadExactly(content);
+            if (!SHA256.HashData(content).AsSpan().SequenceEqual(digest))
+                throw new InvalidDataException("暂存的参考图内容已改变，请重新导入。");
+        }
+    }
 
     // A decoder can reject the actual copied bytes. Publish no managed names or pending
     // document imports until every item in the batch has passed that check.
@@ -42,8 +63,8 @@ public sealed class ProjectImageStore(string folder)
                 {
                     File.Move(item.TempPath, item.FinalPath, false);
                     published++;
-                    if (item.Bytes == null) continue;
-                    _pending.Add(ImagePrefix + item.Image.FileName, item.Bytes);
+                    if (item.Pending == null) continue;
+                    _pending.Add(item.Pending.Name, item.Pending);
                     _materialized.Add(item.Image.FileName);
                 }
                 return staged.Select(item => item.Image).ToArray();
@@ -78,11 +99,13 @@ public sealed class ProjectImageStore(string folder)
         var image = new EntryImage { FileName = Guid.NewGuid().ToString("N") + extension, Title = Path.GetFileNameWithoutExtension(source) };
         EnsureSafeDirectories(true);
         var destination = Path.Combine(ImagesFolder, image.FileName);
-        if (_documentPath == null) return new(image, WriteTemporary(input, destination), destination, null);
-        var bytes = new byte[checked((int)input.Length)];
-        input.ReadExactly(bytes);
-        using var content = new MemoryStream(bytes, false);
-        return new(image, WriteTemporary(content, destination), destination, bytes);
+        PendingImage? pending = null;
+        if (_documentPath != null)
+        {
+            pending = new(ImagePrefix + image.FileName, destination, checked((int)input.Length), SHA256.HashData(input));
+            input.Position = 0;
+        }
+        return new(image, WriteTemporary(input, destination), destination, pending);
     }
 
     public string ResolvePath(EntryImage image)
@@ -162,16 +185,22 @@ public sealed class ProjectImageStore(string folder)
         }
     }
 
-    internal IReadOnlyDictionary<string, byte[]> PendingFiles()
-    {
-        lock (_gate) { ThrowIfDisposed(); return new Dictionary<string, byte[]>(_pending, StringComparer.OrdinalIgnoreCase); }
-    }
-
-    internal void AcceptPending(IReadOnlyDictionary<string, byte[]> committed)
+    internal PendingImage[] PendingFiles()
     {
         lock (_gate)
-            foreach (var (name, bytes) in committed)
-                if (_pending.TryGetValue(name, out var current) && ReferenceEquals(bytes, current)) _pending.Remove(name);
+        {
+            ThrowIfDisposed();
+            if (_pending.Count == 0) return [];
+            EnsureSafeDirectories(false);
+            return _pending.Values.ToArray();
+        }
+    }
+
+    internal void AcceptPending(PendingImage[] committed)
+    {
+        lock (_gate)
+            foreach (var image in committed)
+                if (_pending.TryGetValue(image.Name, out var current) && ReferenceEquals(image, current)) _pending.Remove(image.Name);
     }
 
     private IReadOnlyList<string> DocumentImageNames(bool includePending)
@@ -195,16 +224,15 @@ public sealed class ProjectImageStore(string folder)
             var path = Path.Combine(ImagesFolder, image.FileName); RejectLink(path);
             if (_materialized.Contains(image.FileName) && File.Exists(path)) return path;
             var logical = ImagePrefix + image.FileName;
-            if (!_pending.TryGetValue(logical, out var bytes))
+            if (_pending.ContainsKey(logical))
+                throw new FileNotFoundException("暂存的参考图已丢失，请重新导入。", path);
+            var document = new SingleFileDocument(_documentPath!);
+            var bytes = document.ReadFile(logical);
+            if (bytes == null)
             {
-                var document = new SingleFileDocument(_documentPath!);
-                bytes = document.ReadFile(logical);
-                if (bytes == null)
-                {
-                    // Legacy folders on Windows may use a different case for the extension.
-                    var storedName = document.ListFiles(ImagePrefix).FirstOrDefault(name => string.Equals(name, logical, StringComparison.OrdinalIgnoreCase));
-                    if (storedName != null) bytes = document.ReadFile(storedName);
-                }
+                // Legacy folders on Windows may use a different case for the extension.
+                var storedName = document.ListFiles(ImagePrefix).FirstOrDefault(name => string.Equals(name, logical, StringComparison.OrdinalIgnoreCase));
+                if (storedName != null) bytes = document.ReadFile(storedName);
             }
             if (bytes == null) throw new FileNotFoundException("小说文档缺少参考图片：" + image.FileName);
             if (bytes.LongLength > MaximumImportBytes) throw new InvalidDataException("小说文档中的参考图片超过 25 MiB。");

@@ -104,6 +104,74 @@ internal static class DocumentProjectChecks
             Equal(1, new SingleFileDocument(path).ListFiles("assets/images/").Count());
             SameBytes(Png, new SingleFileDocument(path).ReadFile(logicalImage), "later text save changed an existing image");
         }),
+        ("Disposed stores release chapters even if a callback still holds the store", dir =>
+        {
+            var store = new ProjectStore(DocumentPath(dir, "release"));
+            var weak = SaveAndDispose(store);
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            True(!weak.IsAlive, "disposed store retained chapter text");
+            GC.KeepAlive(store);
+        }),
+        ("Staging document images does not allocate a managed copy of every file", dir =>
+        {
+            using var store = new ProjectStore(DocumentPath(dir, "batch"));
+            var draft = Project("图片暂存");
+            var path = Source(dir, "large.png");
+            using (var file = File.OpenWrite(path)) file.SetLength(2 * 1024 * 1024);
+            var batch = Enumerable.Repeat(path, 4).ToArray();
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            var images = store.Images.ImportBatch(batch);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+            True(allocated < 4 * 1024 * 1024, $"8 MiB batch allocated {allocated} bytes before save");
+            draft.Entries[1].Images.AddRange(images);
+            File.Delete(path);
+            store.Save(draft);
+            var doc = new SingleFileDocument(store.Location);
+            foreach (var image in images) Equal(2 * 1024 * 1024, doc.ReadFile(ImagePath(image))!.Length);
+        }),
+        ("A changed staged image aborts the entire document transaction and stays retryable", dir =>
+        {
+            var path = DocumentPath(dir, "tamper");
+            using var store = new ProjectStore(path);
+            var draft = Project("原稿"); store.Save(draft);
+            var first = Source(dir, "one.png");
+            using (var file = File.OpenWrite(first)) file.SetLength(65536);
+            var images = store.Images.ImportBatch([first, Source(dir,"two.png")]);
+            draft.Entries[1].Images.AddRange(images);
+            var changed = store.Images.ResolvePath(images[1]);
+            var bad = Png.ToArray(); bad[^1] ^= 1; File.WriteAllBytes(changed, bad);
+            ThrowsRejected(() => store.Save(draft));
+            var doc = new SingleFileDocument(path);
+            Equal(0, doc.ListFiles("assets/images/").Count);
+            Equal(0, store.ListHistory().Count);
+            File.WriteAllBytes(changed, Png);
+            store.Save(draft);
+            SameBytes(File.ReadAllBytes(first), doc.ReadFile(ImagePath(images[0])), "retry lost larger staged image");
+            SameBytes(Png, doc.ReadFile(ImagePath(images[1])), "retry wrote the previous image's tail");
+        }),
+        ("Transaction checks a large manuscript without allocating another managed copy", dir =>
+        {
+            var path = DocumentPath(dir, "budget");
+            using var store = new ProjectStore(path);
+            var draft = Project("大稿");
+            draft.Entries[0].Content = new string('海', 400000);
+            store.Save(draft);
+            var doc = new SingleFileDocument(path);
+            var before = doc.ReadFile(Main)!;
+            // Isolate the conflict check. Measuring serialization and compression here
+            // would also count unrelated large buffer rentals on a cold thread.
+            var changes = new Dictionary<string, byte[]?> { [Chat] = "[]"u8.ToArray() };
+            var mark = GC.GetAllocatedBytesForCurrentThread();
+            doc.WriteFiles(changes, expectedProject: before, checkProject: true);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - mark;
+            True(allocated < before.Length / 2, $"comparison allocated {allocated} bytes for {before.Length} bytes");
+            store.Save(draft);
+            var external = doc.ReadFile(Main)!;
+            external[^2] ^= 1;
+            doc.WriteFiles(new Dictionary<string, byte[]?> { [Main] = external });
+            Throws<ConflictException>(() => store.Save(draft));
+            SameBytes(external, doc.ReadFile(Main), "tail-only external change was overwritten");
+        }),
         ("Failed document saves retain pending images for a complete rescue copy", dir =>
         {
             var path = DocumentPath(dir, "pending-conflict"); using (var seed = new ProjectStore(path)) seed.Save(Project("初始版本"));
@@ -244,6 +312,18 @@ internal static class DocumentProjectChecks
             foreach (var (file, bytes) in original) SameBytes(bytes, File.ReadAllBytes(file), "legacy conversion changed an original file");
         })
     ];
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference SaveAndDispose(ProjectStore store)
+    {
+        using (store)
+        {
+            var project = Project("释放检查");
+            store.Save(project);
+            store.SaveChat("[]"u8.ToArray());
+            return new WeakReference(project.Entries[0]);
+        }
+    }
 
     private static NovelProject Project(string title) => new()
     {

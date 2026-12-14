@@ -30,9 +30,17 @@
       </StackPanel>
      </Grid>
      <TextBlock x:Name="NoMatches" Text="没有符合筛选条件的参考图" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,8" Visibility="Collapsed"/>
-     <ScrollViewer x:Name="ImageStrip" Height="130" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" CanContentScroll="False">
-     <ItemsControl x:Name="ImageList" VerticalAlignment="Top">
-      <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+     <ItemsControl x:Name="ImageList" Height="130" VerticalAlignment="Top"
+                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                   VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLengthUnit="Item" VirtualizingPanel.CacheLength="1">
+      <ItemsControl.Template>
+       <ControlTemplate TargetType="ItemsControl">
+        <ScrollViewer x:Name="ImageStrip" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" CanContentScroll="True">
+         <ItemsPresenter/>
+        </ScrollViewer>
+       </ControlTemplate>
+      </ItemsControl.Template>
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
       <ItemsControl.ItemTemplate>
        <DataTemplate>
         <Border Width="148" Margin="0,0,10,0" BorderBrush="{StaticResource Line}" BorderThickness="1" Background="{StaticResource Surface}" CornerRadius="2">
@@ -59,7 +67,6 @@
        </DataTemplate>
       </ItemsControl.ItemTemplate>
      </ItemsControl>
-     </ScrollViewer>
     </StackPanel>
    </Expander>
    <Button x:Name="AddButton" Content="＋ 添加图片" Click="AddClick" Style="{StaticResource Ghost}" HorizontalAlignment="Right" VerticalAlignment="Top" MinHeight="28" Padding="6,3" FontSize="12" Foreground="{StaticResource Accent}" AutomationProperties.Name="添加参考图片"/>

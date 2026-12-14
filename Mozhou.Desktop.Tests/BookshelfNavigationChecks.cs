@@ -64,6 +64,12 @@ internal static class BookshelfNavigationChecks
             check((bool)Invoke(window, "TryOpenShelfBook", firstFolder)!, "bookshelf opens first novel");
             CheckView(window, shelf: false, check);
             check(Box(window, "ContentBox").Text == "FIRST original manuscript", "opening shelf item loads its manuscript");
+            var oldBook = (NovelProject)Field(window, "_project")!;
+            oldBook.Entries.Add(new NovelEntry { Kind="character", Title="First book character" });
+            Invoke(window, "NavClick", new Button { Tag="graph" }, new RoutedEventArgs());
+            Invoke(window, "NavClick", new Button { Tag="chapter" }, new RoutedEventArgs());
+            var oldGraph = (GraphView)window.FindName("CharacterGraph");
+            check(((List<NovelEntry>)Field(oldGraph, "_people")!).Count == 1, "graph fixture contains a character");
             Box(window, "ContentBox").Text = "FIRST manuscript edited before returning home";
             Box(window, "PromptBox").Text = "FIRST unsent draft";
             check((bool)Invoke(window, "TryShowBookshelf")!, "returning home succeeds after saving dirty manuscript");
@@ -71,6 +77,11 @@ internal static class BookshelfNavigationChecks
             check(new ProjectStore(firstFolder).Load().Entries[0].Content == "FIRST manuscript edited before returning home", "home transition persists latest editor text");
             check(!(bool)Field(window, "_dirty")!, "home transition leaves no pending manuscript save");
             check(Field(window, "_store") == null, "home transition detaches active project so forgotten records stay forgotten");
+            check(((ListBox)window.FindName("EntryList")).Items.Count == 0 &&
+                new[] { "TitleBox", "ContentBox", "SummaryBox", "GroupBox", "TagsBox" }.All(name =>
+                    Box(window,name).Text.Length == 0 && !Box(window,name).CanUndo), "returning home releases chapter list, text and undo buffers");
+            check(((List<NovelEntry>)Field(oldGraph, "_people")!).Count == 0 &&
+                ((ComboBox)window.FindName("GraphFocus")).Items.Count == 0, "returning home releases the previous character graph");
 
             // Change the other file after startup: shelf navigation must read current disk data.
             second.Entries[0].Content = "SECOND manuscript updated on disk";

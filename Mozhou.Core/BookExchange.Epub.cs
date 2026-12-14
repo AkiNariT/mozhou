@@ -39,15 +39,18 @@ public static partial class BookExchange
         {
             string id = (string?)reference.Attribute("idref") ?? "";
             if (!items.TryGetValue(id, out var item)) throw new InvalidDataException("EPUB 存在无法定位的章节。");
-            if (((string?)item.Attribute("properties") ?? "").Split(' ').Contains("nav")) continue;
+            bool navigation = item.Attribute("properties")?.Value.Split((char[]?)null).Contains("nav") == true;
             if ((string?)item.Attribute("media-type") is not ("application/xhtml+xml" or "text/html" or null))
                 continue;
             string href = EpubPath(path, (string?)item.Attribute("href") ?? "");
+            // Tolerate an absent optional navigation resource as in earlier versions.
+            if (navigation && !parts.ContainsKey(href)) continue;
             if (!visited.Add(href)) continue;
             var html = ReadXml(parts, href);
             var body = html.Element(html.Name.Namespace + "body") ?? throw new InvalidDataException("EPUB 章节缺少正文，请检查文件是否被加密。");
             string? label = html.Element(html.Name.Namespace + "head")?.Element(html.Name.Namespace + "title")?.Value;
             var lines = new List<Paragraph>();
+            int beforeNavigation = -1;
             var buffer = new StringBuilder();
             void Emit(int level, bool empty = false)
             {
@@ -57,7 +60,12 @@ public static partial class BookExchange
             void Walk(XElement element)
             {
                 string tag = element.Name.LocalName.ToLowerInvariant();
-                if (tag is "script" or "style" or "nav" or "noscript" or "template" || element.Attribute("hidden") != null) return;
+                if (tag == "nav")
+                {
+                    if (beforeNavigation < 0) beforeNavigation = lines.Count;
+                    return;
+                }
+                if (tag is "script" or "style" or "noscript" or "template" || element.Attribute("hidden") != null) return;
                 if (tag == "br") { buffer.Append("\r\n"); return; }
                 bool block = tag is "p" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "div" or "section" or "li" or "pre" or "blockquote" or "tr" or "body";
                 if (block) Emit(0);
@@ -74,6 +82,19 @@ public static partial class BookExchange
                 if (block) Emit(tag == "h1" ? 1 : tag == "h2" ? 2 : 0, tag == "p");
             }
             Walk(body);
+            if (navigation)
+            {
+                // A spine document can contain both a TOC and chapters. Ignore a standalone
+                // TOC heading, but keep the heading when the text after the nav belongs to it.
+                if (!lines.Any(line => line.Level == 0 && !string.IsNullOrWhiteSpace(line.Text))) continue;
+                if (beforeNavigation > 0 && lines[beforeNavigation - 1].Level > 0)
+                {
+                    var next = lines.Skip(beforeNavigation).FirstOrDefault(line => !string.IsNullOrWhiteSpace(line.Text));
+                    // A level-one heading followed by level two is a volume, not a TOC caption.
+                    if (next.Level > 0 && next.Level <= lines[beforeNavigation - 1].Level)
+                        lines.RemoveAt(beforeNavigation - 1);
+                }
+            }
             string fallback = string.IsNullOrWhiteSpace(label) ? $"第{book.Entries.Count + 1}章" : label;
             AppendChapters(book, lines, fallback, (string?)body.Attribute("data-mozhou-group") ?? "");
         }

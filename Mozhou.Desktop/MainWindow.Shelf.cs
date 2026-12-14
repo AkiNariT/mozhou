@@ -50,6 +50,7 @@ public partial class MainWindow
         if (!CanSwitchProjects() || !Flush()) return false;
         RememberCurrentProject();
         _saveTimer.Stop();
+        DetachBookViews();
         ClearReferenceImages();
         _store?.Dispose();
         _store = null; _selected = null; _project = new NovelProject(); _dirty = false;
@@ -57,6 +58,31 @@ public partial class MainWindow
         PromptBox.Clear(); ClearChatForProject();
         ShowBookshelf();
         return true;
+    }
+
+    private void DetachBookViews()
+    {
+        // Collapsing the editor alone leaves its item sources, undo stacks and graph alive.
+        _loading = _graphRefreshing = true;
+        try
+        {
+            _pressedChapter = _draggingChapter = null;
+            _dragToken = null;
+            ChapterInsert.Visibility = Visibility.Collapsed;
+            EntryList.ItemsSource = null;
+            GraphFocus.ItemsSource = null;
+            CharacterGraph.ClearProject();
+            foreach (var box in new[] { TitleBox, GroupBox, TagsBox, SummaryBox, ContentBox, SearchBox, PromptBox })
+            {
+                var undo = box.IsUndoEnabled;
+                box.IsUndoEnabled = false;
+                box.Clear();
+                box.IsUndoEnabled = undo;
+            }
+            ProjectTitle.Text = ProjectDescription.Text = EditorBreadcrumb.Text = PathStatus.Text = "";
+            PathStatus.ToolTip = ForeshadowReminder.ToolTip = null;
+        }
+        finally { _loading = _graphRefreshing = false; }
     }
 
     private void ReturnToShelfClick(object sender, RoutedEventArgs e) => TryShowBookshelf();

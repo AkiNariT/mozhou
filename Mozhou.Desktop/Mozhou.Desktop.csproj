@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>Mozhou</AssemblyName><Product>墨舟 · 小说工作台</Product><Version>0.9.0</Version><ApplicationIcon>Assets/Mozhou.ico</ApplicationIcon></PropertyGroup>
+  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>Mozhou</AssemblyName><Product>墨舟 · 小说工作台</Product><Version>0.9.1</Version><ApplicationIcon>Assets/Mozhou.ico</ApplicationIcon></PropertyGroup>
   <ItemGroup><ProjectReference Include="../Mozhou.Core/Mozhou.Core.csproj"/><ProjectReference Include="../Mozhou.Codex/Mozhou.Codex.csproj"/></ItemGroup>
   <ItemGroup><Resource Include="Assets/Mozhou.ico"/></ItemGroup>
+  <!-- Keep transient whole-manuscript buffers from growing the desktop heap
+       for long stretches, without forcing collections in the editor. -->
+  <ItemGroup><RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" /></ItemGroup>
 </Project>

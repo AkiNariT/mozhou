@@ -87,6 +87,26 @@ internal static class WritingChecks
             Expect<ArgumentOutOfRangeException>(()=>a.Update(new(),-1,0));
             Assert(a.Read().DailyGoal == 1200, "invalid goal changed stats");
         }),
+        ("Deferred writing batches merge once across windows, including interrupted cleanup", dir =>
+        {
+            var a = new WritingLedger(dir, "a", "id");
+            var b = new WritingLedger(dir, "a", "id");
+            var day = new DateOnly(2026,12,14);
+            a.Update(new() { [day] = 8 }, 800, 12000);
+            using (File.Open(a.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                a.Defer(new() { [day] = 4, [day.AddDays(1)] = 6 });
+                b.Defer(new() { [day] = -3 });
+            }
+            var pending = Directory.GetFiles(Path.ChangeExtension(a.FilePath, ".pending"), "*.json");
+            Assert(pending.Length == 2, "pending writes overwrote one another");
+            var queued = File.ReadAllBytes(pending[0]);
+            var totals = b.Update(new() { [day] = 2 });
+            Assert(totals.Net(day) == 11 && totals.Net(day.AddDays(1)) == 6 && totals.DailyGoal == 800 && totals.BookGoal == 12000, "lost deferred counts or goals");
+            // Simulate an exit between committing totals and removing the corresponding batch.
+            File.WriteAllBytes(pending[0], queued);
+            Assert(a.Resume().Net(day) == 11 && b.Resume().Net(day.AddDays(1)) == 6 && !File.Exists(pending[0]), "replayed an applied batch");
+        }),
         ("Writing ledger refuses to overwrite unreadable data and stores no manuscript", dir =>
         {
             var journal = new WritingLedger(dir, "novel name", "id"); journal.Update(new() { [new(2026,12,14)] = 5 });

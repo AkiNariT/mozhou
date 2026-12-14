@@ -38,6 +38,25 @@ internal static class ChapterReviewChecks
                     p.Entries[0].Content = "新稿继续"; s.Save(p);
                     Expect(s.RestorePrevious().Entries[0].Content == "新稿", "preview changed the save baseline");
                 });
+            yield return ("Repeated chapter previews avoid full unpacking but detect replaced or removed history", dir =>
+            {
+                var file = Path.Combine(dir, "preview.mozhou");
+                using var store = new ProjectStore(file);
+                var book = Sample();
+                book.Entries[0].Content = new string('月', 200000);
+                store.Save(book); book.Entries[0].Content = "新稿"; store.Save(book);
+                var name = store.ListHistory().Single();
+                var preview = store.ReadChapterHistory(name);
+                long start = GC.GetAllocatedBytesForCurrentThread();
+                var again = store.ReadChapterHistory(name);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+                Expect(again[0].Content.Length == 200000 && allocated < 200000, $"repeated preview allocated {allocated} bytes");
+                var doc = new SingleFileDocument(file);
+                doc.WriteFiles(new Dictionary<string, byte[]?> { [name] = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(book) });
+                Expect(store.ReadChapterHistory(name)[0].Content == "新稿" && preview[0].Content.Length == 200000);
+                doc.WriteFiles(new Dictionary<string, byte[]?> { [name] = null });
+                Throws<FileNotFoundException>(() => store.ReadChapterHistory(name));
+            });
             yield return ("Chapter preview excludes history from a different novel", dir =>
             {
                 using var store = new ProjectStore(dir);

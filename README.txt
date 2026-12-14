@@ -1,16 +1,22 @@
-墨舟 Mozhou v0.9.0 · 本地小说工作台
+墨舟 Mozhou v0.9.1 · 本地小说工作台
 
 墨舟是一款 Windows 本地小说写作工具，支持正文、人设、大纲、世界观、灵感、人物关系网和 AI 写作搭档。可以离线写作，AI 功能按需启用。
 
+v0.9.1 修复与优化
+恢复上一版时核对可读主稿的作品标识，重复恢复相同内容不会挤掉旧历史。修复 EPUB 目录页漏掉同页正文、Word 额外制表符的问题。
+统计文件被占用时，字数变化会暂存在本机，解除占用后保存或重新打开可补记。若本机目录无法写入，请先处理「统计未同步」提示。
+长篇保存采用分块校验，章节对比复用已核对的内容。回书架时清理旧稿和关系图。对话区最多显示 40 张卡片，书稿保留最近 100 条消息。
+参考图按可见范围加载，单文件作品批量导图时分张写入同一事务，请预留磁盘空间并等待保存完成。
+
 Windows x64 下载与启动
 安装版 EXE
-https://github.com/AkiNariT/mozhou/releases/download/v0.9.0/Mozhou-Setup-0.9.0-x64.exe
-运行 Mozhou-Setup-0.9.0-x64.exe，按提示安装后从桌面或开始菜单启动。安装包自带 .NET 桌面运行环境。
+https://github.com/AkiNariT/mozhou/releases/download/v0.9.1/Mozhou-Setup-0.9.1-x64.exe
+运行 Mozhou-Setup-0.9.1-x64.exe，按提示安装后从桌面或开始菜单启动。安装包自带 .NET 桌面运行环境。
 
 便携版 ZIP
-https://github.com/AkiNariT/mozhou/releases/download/v0.9.0/Mozhou-0.9.0-win-x64.zip
-将 Mozhou-0.9.0-win-x64.zip 完整解压到新的可写目录，再运行 Mozhou.exe。保留旧目录，避免覆盖设置或书稿。
-以上为 v0.9.0 的下载地址，文件可用性以 https://github.com/AkiNariT/mozhou/releases 为准。
+https://github.com/AkiNariT/mozhou/releases/download/v0.9.1/Mozhou-0.9.1-win-x64.zip
+将 Mozhou-0.9.1-win-x64.zip 完整解压到新的可写目录，再运行 Mozhou.exe。保留旧目录，避免覆盖设置或书稿。
+升级前请保存并备份书稿，退出墨舟。可在 https://github.com/AkiNariT/mozhou/releases/tag/v0.9.1 查看更新说明并下载 SHA-256 校验文件。
 
 开始使用
 在书架选择「新建小说」，填写书名并选择 .mozhou 保存位置。「打开 / 导入小说」可选择 .mozhou 文档或旧目录中的 project.mozhou.json。

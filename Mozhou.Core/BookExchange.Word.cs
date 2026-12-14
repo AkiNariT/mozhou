@@ -53,7 +53,8 @@ public static partial class BookExchange
                 switch (run.Name.LocalName)
                 {
                     case "t": text.Append(run.Value); break;
-                    case "tab": text.Append('\t'); break;
+                    // Paragraph settings also contain w:tab elements for tab stops.
+                    case "tab" when run.Parent?.Name == w + "r": text.Append('\t'); break;
                     case "br": case "cr": text.Append("\r\n"); break;
                     case "noBreakHyphen": text.Append('\u2011'); break;
                 }

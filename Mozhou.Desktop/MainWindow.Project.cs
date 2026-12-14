@@ -145,7 +145,8 @@ public partial class MainWindow
     internal void RestorePreviousAfterSave(Func<bool> confirm)
     {
         if (_store == null || !CanSwitchProjects() || !Flush() || !confirm()) return;
-        ShowRestoredProject(_store.RestorePrevious(), "● 已恢复上一版本");
+        if (_store.RestoreIfChanged(null) is { } restored) ShowRestoredProject(restored, "● 已恢复上一版本");
+        else SetSaveStatus("● 上一版本与当前稿相同，无需恢复", false);
     }
     private void RestoreHistoryClick(object sender, RoutedEventArgs e)
     {
@@ -157,7 +158,9 @@ public partial class MainWindow
         // Save first so the last keystroke survives recovery and the picker sees the final retained list.
         if (_store == null || !CanSwitchProjects() || !Flush()) return;
         var name = choose(_store.ListHistory());
-        if (name != null) ShowRestoredProject(_store.RestoreHistory(name), "● 已恢复历史版本");
+        if (name == null) return;
+        if (_store.RestoreIfChanged(name) is { } restored) ShowRestoredProject(restored, "● 已恢复历史版本");
+        else SetSaveStatus("● 所选历史与当前稿相同，无需恢复", false);
     }
     private void ShowRestoredProject(NovelProject restored, string status)
     {

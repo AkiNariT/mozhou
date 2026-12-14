@@ -24,6 +24,8 @@ public partial class MainWindow
     private CodexClient? _codex;
     private CancellationTokenSource? _generationCancellation;
     private bool _generating, _connecting;
+    private const int ChatHistoryLimit = 100;
+    private const int ChatCardLimit = 40;
     private readonly List<ChatRecord> _chat = [];
     private bool _chatDamaged, _chatSaveFailed;
 
@@ -189,7 +191,7 @@ public partial class MainWindow
         });
         var text = new TextBox
         {
-            Text = record.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
+            Text = record.Text, IsReadOnly = true, IsUndoEnabled = false, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent,
             Foreground = (Brush)FindResource("Ink"), Padding = new Thickness(0),
             FontSize = 13, VerticalContentAlignment = VerticalAlignment.Top
@@ -203,8 +205,16 @@ public partial class MainWindow
             Padding = user ? new Thickness(12, 11, 12, 11) : new Thickness(0, 6, 0, 6),
             Margin = new Thickness(0, 6, 0, user ? 14 : 20), Child = content
         };
-        ChatMessages.Children.Add(card); ChatScroll.ScrollToEnd();
+        AppendChatCard(card);
         return (text, actions);
+    }
+    private void AppendChatCard(Border card)
+    {
+        // Child zero is the permanent introduction. Notices and replies share the same display budget.
+        var children = ChatMessages.Children;
+        while (children.Count > ChatCardLimit) children.RemoveAt(1);
+        children.Add(card);
+        ChatScroll.ScrollToEnd();
     }
     private void AddAdoptionButtons(WrapPanel actions, ChatRecord answer, string projectId)
     {
@@ -217,13 +227,19 @@ public partial class MainWindow
                 Content = label, Style = (Style)FindResource("Ghost"), FontSize = 11,
                 Padding = new Thickness(7, 3, 7, 3), MinHeight = 26, Margin = new Thickness(0, 0, 5, 0)
             };
-            b.Click += handler; actions.Children.Add(b); return b;
+            b.Click += (sender, e) =>
+            {
+                // A copied manuscript can have the same project and entry IDs, but never the same live reply.
+                if (_project.Id == projectId && _chat.Contains(answer)) handler(sender, e);
+            };
+            actions.Children.Add(b);
+            return b;
         }
         Make("复制", (_, _) => { try { Clipboard.SetText(answer.Text); AiStatus.Text = "已复制"; } catch (Exception ex) { AddNotice("复制失败：" + ex.Message); } });
         if (answer.EntryId != null)
             Make("追加原条目", (_, _) =>
             {
-                if (_project.Id != projectId || !Flush()) return;
+                if (!Flush()) return;
                 var target = _project.Entries.FirstOrDefault(x => x.Id == answer.EntryId);
                 if (target == null) { AddNotice("原条目已删除，请将回答另存为笔记。"); return; }
                 if (MessageBox.Show(this, $"把这段回答追加到「{target.Title}」末尾？", $"采用 {service} 内容", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
@@ -232,19 +248,19 @@ public partial class MainWindow
             });
         Make("存为笔记", (_, _) =>
         {
-            if (_project.Id != projectId || !Flush()) return;
+            if (!Flush()) return;
             var title = Dialogs.Input(this, "保存为灵感笔记", "笔记标题", service + " 灵感 " + DateTime.Now.ToString("MM-dd HH:mm")); if (title == null) return;
             var entry = ProjectContent.CreateEntry("note"); entry.Title = title; entry.Content = answer.Text; entry.Summary = $"来自 {service} 的创作建议"; _project.Entries.Add(entry);
             MarkDirty(); Flush(); _section = "note"; RefreshNavigation(); RefreshList(entry.Id);
         });
         Make("存为记忆", (_, _) =>
         {
-            if (_project.Id == projectId) RememberText(answer.Text, $"来自 {service} 回答");
+            RememberText(answer.Text, $"来自 {service} 回答");
         });
     }
     private void AddNotice(string message)
     {
-        ChatMessages.Children.Add(new Border
+        AppendChatCard(new Border
         {
             Background = (Brush)FindResource("Surface"), BorderBrush = (Brush)FindResource("Line"),
             BorderThickness = new Thickness(2, 0, 0, 0), Padding = new Thickness(12, 10, 12, 10),
@@ -255,7 +271,6 @@ public partial class MainWindow
                 Foreground = (Brush)FindResource("NoticeInk")
             }
         });
-        ChatScroll.ScrollToEnd();
     }
     private void ClearChatForProject()
     {
@@ -270,18 +285,18 @@ public partial class MainWindow
             var history = JsonSerializer.Deserialize<List<ChatRecord>>(System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
             if (history == null || history.Any(x => x == null || x.Text == null || x.Role is not ("user" or "assistant")))
                 throw new InvalidDataException("对话记录结构无效。");
-            _chat.AddRange(history.TakeLast(100));
-            foreach (var message in _chat.TakeLast(40)) { var (_, actions) = AddChatCard(message); if (message.Role == "assistant" && message.Complete) AddAdoptionButtons(actions, message, _project.Id); }
+            _chat.AddRange(history.TakeLast(ChatHistoryLimit));
+            foreach (var message in _chat.TakeLast(ChatCardLimit)) { var (_, actions) = AddChatCard(message); if (message.Role == "assistant" && message.Complete) AddAdoptionButtons(actions, message, _project.Id); }
         }
         catch { _chat.Clear(); _chatDamaged = true; AddNotice("对话记录无法读取，原文件已保留。本次新对话可继续使用，但不会覆盖旧记录。"); }
     }
     private void PersistChat()
     {
+        if (_chat.Count > ChatHistoryLimit) _chat.RemoveRange(0, _chat.Count - ChatHistoryLimit);
         if (_store == null || _chatDamaged) return;
         FinishAutoSave(); // Keep manuscript and chat transactions on this store serialized.
         try
         {
-            if (_chat.Count > 100) _chat.RemoveRange(0, _chat.Count - 100);
             _store.SaveChat(JsonSerializer.SerializeToUtf8Bytes(_chat, new JsonSerializerOptions { WriteIndented = true }));
             if (_chatSaveFailed && !_dirty) SetSaveStatus("● 已保存到本地", false);
             _chatSaveFailed = false;

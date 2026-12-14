@@ -68,6 +68,11 @@ internal static class HistoryRestoreChecks
             content.Text = "输入后立即恢复";
             w.RestorePreviousAfterSave(() => disk.Load().Entries[0].Content == "输入后立即恢复");
             check(content.Text == "最后一次输入", "previous-save command commits the last keystroke before choosing a version");
+            content.Select(1, 2);
+            var previousHistory = disk.ListHistory();
+            w.RestorePreviousAfterSave(() => true);
+            check(content.SelectionStart == 1 && content.SelectionLength == 2 && disk.ListHistory().SequenceEqual(previousHistory),
+                "repeating a restore leaves history and the current selection in place");
             w.RestoreFromHistory(names => names[0]);
             check(content.Text == "输入后立即恢复", "newest archive recovers text typed before autosave started");
         }

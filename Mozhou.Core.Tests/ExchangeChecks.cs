@@ -118,6 +118,53 @@ internal static class ExchangeChecks
             Check(book.Title == "风起" && book.Entries.Count == 2 && book.Entries[0].Content == "海风\r\n雨" &&
                 book.Entries[0].Title == "序章" && book.Entries[1].Title == "尾声" && book.Entries[1].Content == "尾文", "spine or HTML");
         });
+        yield return ("Exchange EPUB preserves chapters sharing a reading page with the navigation list", dir =>
+        {
+            var book = ImportWithNavigation(dir, """
+                <section><h1>目录</h1><nav epub:type="toc"><ol><li><a href="#one">第一章</a></li></ol></nav></section>
+                <section id="one"><h1>第一章</h1><p>雾港的信。</p></section>
+                """);
+            Check(book.Entries.Select(e => (e.Title, e.Content)).SequenceEqual(
+                [("第一章", "雾港的信。"), ("第二章", "归来的船。")]), "shared navigation page lost prose or added a chapter");
+        });
+        yield return ("Exchange EPUB retains a chapter heading separated from prose by navigation", dir =>
+        {
+            var book = ImportWithNavigation(dir, """
+                <h1>第一章</h1><nav epub:type="toc"><ol><li><a href="next.xhtml">第二章</a></li></ol></nav>
+                <p>雾港的信。</p>
+                """);
+            Check(book.Entries.Count == 2 && book.Entries[0].Title == "第一章" && book.Entries[0].Content == "雾港的信。",
+                "navigation replaced the chapter heading or prose");
+            var volume = ImportWithNavigation(dir, """
+                <h1>上卷</h1><nav epub:type="toc"><ol><li><a href="#one">第一章</a></li></ol></nav>
+                <h2 id="one">第一章</h2><p>雾港的信。</p>
+                """);
+            Check(volume.Entries.Count == 2 && volume.Entries[0].Group == "上卷" && volume.Entries[0].Title == "第一章",
+                "navigation replaced the volume heading");
+        });
+        yield return ("Exchange EPUB excludes standalone navigation pages even with an external heading", dir =>
+        {
+            var book = ImportWithNavigation(dir, """
+                <h1>目录</h1><nav epub:type="toc"><ol><li><a href="next.xhtml">第二章</a></li></ol></nav>
+                """);
+            Check(book.Entries.Count == 1 && book.Entries[0].Title == "第二章" && book.Entries[0].Content == "归来的船。",
+                "navigation heading created an empty chapter");
+        });
+        yield return ("Exchange Word keeps run tabs but ignores tab stops in paragraph formatting", dir =>
+        {
+            var path = Path.Combine(dir, "制表位.docx");
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+                Add(zip, "word/document.xml", """
+                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+                      <w:p><w:pPr><w:pStyle w:val="Heading1"/><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>
+                        <w:r><w:t>第一章</w:t></w:r></w:p>
+                      <w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/><w:tab w:val="right" w:pos="1440"/></w:tabs></w:pPr>
+                        <w:r><w:t>甲</w:t><w:tab/><w:t>乙</w:t></w:r></w:p>
+                    </w:body></w:document>
+                    """);
+            var chapter = BookExchange.Import(path).Entries.Single();
+            Check(chapter.Title == "第一章" && chapter.Content == "甲\t乙", "tab stops were treated as typed text");
+        });
         yield return ("Exchange refuses malformed XML, unresolved entities, duplicate and escaping package entries", dir =>
         {
             foreach (var (file, xml) in new[] {
@@ -134,6 +181,27 @@ internal static class ExchangeChecks
                 Refused(() => BookExchange.Import(path));
             }
         });
+    }
+    private static NovelProject ImportWithNavigation(string dir, string body)
+    {
+        var path = Path.Combine(dir, Guid.NewGuid() + ".epub");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            Add(zip, "META-INF/container.xml", """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""");
+            Add(zip, "book.opf", """
+                <package xmlns="http://www.idpf.org/2007/opf"><manifest>
+                  <item id="first" properties="nav" media-type="application/xhtml+xml" href="first.xhtml"/>
+                  <item id="next" media-type="application/xhtml+xml" href="next.xhtml"/>
+                </manifest><spine><itemref idref="first"/><itemref idref="next"/></spine></package>
+                """);
+            Add(zip, "first.xhtml", $"""
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                  <head><title>导航</title></head><body>{body}</body>
+                </html>
+                """);
+            Add(zip, "next.xhtml", "<html><body><h1>第二章</h1><p>归来的船。</p></body></html>");
+        }
+        return BookExchange.Import(path);
     }
     private static void Add(ZipArchive zip, string name, string xml)
     {

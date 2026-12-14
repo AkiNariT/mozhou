@@ -72,5 +72,53 @@ internal static class AssistantContextChecks
             check(history.Count == 2 && !history[0].Complete && !Build("later").Contains("unsuccessful-task"), "generation failure does not promote the user request into later context");
         }
         finally { client.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+        CheckLongSession(check);
+    }
+
+    private static void CheckLongSession(Action<bool, string> check)
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "fixtures", "session-" + Guid.NewGuid().ToString("N"));
+        var book = new NovelProject { Entries = [new NovelEntry()] };
+        using (var store = new ProjectStore(dir)) store.Save(book);
+        var window = new MainWindow(null);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        object? Call(string name, params object[] args) => typeof(MainWindow).GetMethod(name, flags)!.Invoke(window, args);
+        var history = (List<ChatRecord>)typeof(MainWindow).GetField("_chat", flags)!.GetValue(window)!;
+        var cards = ((StackPanel)window.FindName("ChatMessages")).Children;
+        var header = cards[0];
+        try
+        {
+            Call("OpenFolder", dir);
+            for (int i = 0; i < 101; ++i)
+            {
+                var record = new ChatRecord { Role = i % 2 == 0 ? "user" : "assistant", Text = $"line-{i}" };
+                history.Add(record);
+                Call("AddChatCard", record);
+            }
+            var answer = new ChatRecord { Role = "assistant", EntryId = book.Entries[0].Id };
+            var (text, actions) = ((TextBox, WrapPanel))Call("AddChatCard", answer)!;
+            text.AppendText(new string('墨', 40000));
+            text.AppendText("结尾🌊");
+            answer.Text = text.Text;
+            history.Add(answer);
+            Call("AddAdoptionButtons", actions, answer, book.Id);
+            Call("PersistChat");
+            check(cards.Count == 41 && cards[0] == header && text.Text.EndsWith("结尾🌊") && !text.CanUndo,
+                "a long chat keeps only recent cards and the complete streaming reply without an undo buffer");
+            for (int i = 0; i < 50; ++i) Call("AddNotice", $"notice-{i}");
+            check(cards.Count == 41 && cards[0] == header, "connection notices also respect the card budget");
+            Call("ClearChatForProject");
+            check(history.Count == 100 && history[0].Text == "line-2" && history[^1].Text == answer.Text && cards.Count == 41,
+                "reloading preserves the latest 100 records independently of the 40 visible cards");
+
+            var copy = dir + "-copy";
+            using (var store = new ProjectStore(copy)) store.Save(new NovelProject { Id = book.Id, Entries = [new NovelEntry()] });
+            Call("OpenFolder", copy);
+            var append = actions.Children.OfType<Button>().Single(b => Equals(b.Content, "追加原条目"));
+            append.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            check(cards.Count == 1 && cards[0] == header && history.Count == 0,
+                "an old reply action cannot reach another manuscript with the same project id");
+        }
+        finally { window.Close(); }
     }
 }

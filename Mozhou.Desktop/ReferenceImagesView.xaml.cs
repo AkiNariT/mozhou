@@ -18,6 +18,7 @@ public partial class ReferenceImagesView : UserControl
     private bool _updatingFilters;
     private bool _thumbnailRefreshQueued;
     private int _loadedStart, _loadedEnd;
+    private ScrollViewer? ImageStrip => ImageList.Template?.FindName("ImageStrip", ImageList) as ScrollViewer;
 
     public event Action? AddRequested;
     public event Action<EntryImage>? PreviewRequested;
@@ -44,7 +45,7 @@ public partial class ReferenceImagesView : UserControl
             if (IsVisible) QueueThumbnails();
             else ReleaseThumbnails();
         };
-        ImageStrip.ScrollChanged += (_, _) => QueueThumbnails();
+        ImageList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => QueueThumbnails()));
         Unloaded += (_, _) => ReleaseThumbnails();
     }
 
@@ -58,7 +59,7 @@ public partial class ReferenceImagesView : UserControl
         _entryImages = images;
         _isCharacter = isCharacter;
         LookFilters.Visibility = isCharacter ? Visibility.Visible : Visibility.Collapsed;
-        ImageStrip.Height = isCharacter ? 155 : 130;
+        ImageList.Height = isCharacter ? 155 : 130;
         _updatingFilters = true;
         try
         {
@@ -111,8 +112,8 @@ public partial class ReferenceImagesView : UserControl
         HeaderText.Text = filtered ? $"参考图 · {_cards.Count} / {_entryImages.Count}" : $"参考图 · {_entryImages.Count}";
         bool noMatches = filtered && _cards.Count == 0;
         NoMatches.Visibility = noMatches ? Visibility.Visible : Visibility.Collapsed;
-        ImageStrip.Visibility = noMatches ? Visibility.Collapsed : Visibility.Visible;
-        ImageStrip.ScrollToLeftEnd();
+        ImageList.Visibility = noMatches ? Visibility.Collapsed : Visibility.Visible;
+        ImageStrip?.ScrollToLeftEnd();
         QueueThumbnails();
     }
 
@@ -147,12 +148,13 @@ public partial class ReferenceImagesView : UserControl
 
     private void LoadThumbnails()
     {
-        if (_cards.Count == 0 || ImageStrip.ViewportWidth <= 0 || ImageStrip.ExtentWidth <= 0) return;
-        // The strip uses equal-width cards and physical scrolling. Keep one extra
+        var strip = ImageStrip;
+        if (_cards.Count == 0 || strip == null || strip.ViewportWidth <= 0 || strip.ExtentWidth <= 0) return;
+        // The virtualized strip uses equal-width cards and pixel scrolling. Keep one extra
         // thumbnail on either side and release pixels that have scrolled out of view.
-        double stride = ImageStrip.ExtentWidth / _cards.Count;
-        int start = Math.Max(0, (int)Math.Floor(ImageStrip.HorizontalOffset / stride) - 1);
-        int end = Math.Min(_cards.Count, (int)Math.Ceiling((ImageStrip.HorizontalOffset + ImageStrip.ViewportWidth) / stride) + 1);
+        double stride = strip.ExtentWidth / _cards.Count;
+        int start = Math.Max(0, (int)Math.Floor(strip.HorizontalOffset / stride) - 1);
+        int end = Math.Min(_cards.Count, (int)Math.Ceiling((strip.HorizontalOffset + strip.ViewportWidth) / stride) + 1);
         for (int i = _loadedStart; i < _loadedEnd; i++)
             if (i < start || i >= end) _cards[i].Release();
         _loadedStart = start;

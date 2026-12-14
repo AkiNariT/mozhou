@@ -42,6 +42,17 @@ public sealed class GraphView : UserControl
         SizeChanged += (_, _) => ResizeCanvas();
     }
 
+    internal void ClearProject()
+    {
+        // Detaching a book must not publish a drag event against the next book.
+        _moved = false;
+        EndDrag();
+        _people.Clear(); _relations.Clear();
+        _edges.Children.Clear(); _canvas.Children.Clear();
+        _cards.Clear(); _positions.Clear();
+        _scroll.ScrollToHome();
+    }
+
     public void Render(NovelProject project, string? focusId = null)
     {
         EndDrag();

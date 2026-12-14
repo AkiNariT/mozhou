@@ -74,7 +74,7 @@ public sealed partial class ProjectStore : IDisposable
         var target = ValidateDestination(destination);
         if (!string.Equals(Path.GetExtension(target), ".mozhou", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("单文件小说副本须使用 .mozhou 扩展名。");
         if (File.Exists(target) || Directory.Exists(target)) throw new IOException("目标已存在，请选择新的小说文件名。");
-        var copy = JsonSerializer.Deserialize<NovelProject>(JsonSerializer.SerializeToUtf8Bytes(current, JsonOptions), JsonOptions)!;
+        var copy = current.CreateSaveSnapshot();
         Validate(copy, upgradeFormat: true);
         copy.UpdatedAt = DateTimeOffset.Now;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(copy, JsonOptions);
@@ -90,19 +90,17 @@ public sealed partial class ProjectStore : IDisposable
         if (_baseline == null && !File.Exists(Location))
         {
             Images.ValidateReferences(copy);
-            var files = pending.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-            files[ProjectName] = bytes;
+            var files = new Dictionary<string, byte[]> { [ProjectName] = bytes };
             if (chatOverride != null) files[ChatName] = chatOverride;
-            SingleFileDocument.CreateNew(target, files); return;
+            SingleFileDocument.CreateProject(target, files, pending); return;
         }
 
         new SingleFileDocument(Location).CopyTo(target, staged =>
         {
             EnsureCopySource(staged.ReadFile(ProjectName), copy.Id);
-            var changes = pending.ToDictionary(pair => pair.Key, pair => (byte[]?)pair.Value, StringComparer.OrdinalIgnoreCase);
-            changes[ProjectName] = bytes;
+            var changes = new Dictionary<string, byte[]?> { [ProjectName] = bytes };
             if (chatOverride != null) changes[ChatName] = chatOverride;
-            staged.WriteFiles(changes);
+            staged.WriteProject(changes, pending);
             // Check the final staged snapshot, including pending images, before it becomes visible.
             using var verify = new ProjectStore(staged.Path);
             verify.Images.ValidateReferences(verify.Load());
@@ -143,6 +141,11 @@ public sealed partial class ProjectStore : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        // A completed task or closed dialog can still reference this store for a while.
+        _project = null;
+        _baseline = null;
+        _chatBaseline = null;
+        lock (_previews) _previews.Clear();
         if (IsDocument) Images.DisposeDocumentCache();
     }
 
@@ -203,27 +206,33 @@ public sealed partial class ProjectStore : IDisposable
             .OrderByDescending(name => name, StringComparer.Ordinal).ToArray();
     }
 
-    public NovelProject RestoreHistory(string name)
+    private string CheckedHistoryName(string name)
     {
         ThrowIfDisposed();
         SingleFileDocument.ValidateName(name);
         if (!name.StartsWith("backups/", StringComparison.Ordinal)) throw new InvalidDataException("请选择一份保存历史。");
         if (_baseline == null) throw new InvalidOperationException("请先打开小说，再选择历史版本。");
-        return Restore(name);
+        return name;
     }
 
-    public NovelProject RestorePrevious() => Restore(null);
+    public NovelProject RestoreHistory(string name) => Restore(CheckedHistoryName(name))!;
+    public NovelProject RestorePrevious() => Restore(null)!;
 
-    private NovelProject Restore(string? historyName)
+    // Editors flush first. A byte-identical target should leave their live model and undo state intact.
+    public NovelProject? RestoreIfChanged(string? historyName)
+        => Restore(historyName == null ? null : CheckedHistoryName(historyName), keepLiveIfSame: true);
+
+    private NovelProject? Restore(string? historyName, bool keepLiveIfSame = false)
     {
         ThrowIfDisposed();
-        if (IsDocument) return RestoreDocument(historyName);
+        if (IsDocument) return RestoreDocument(historyName, keepLiveIfSame);
         Directory.CreateDirectory(Folder);
         using var gate = AcquireWriteLock();
         var current = ReadCurrent();
         if (_baseline != null) EnsureUnchanged(current); // A fresh store must still be able to recover a missing or damaged manuscript.
         var backup = historyName == null ? File.ReadAllBytes(FilePath + ".bak") : ReadLegacyHistory(historyName);
-        var restored = ValidateRestore(backup, historyName);
+        if (Same(current, backup)) return UnchangedRestore(backup, keepLiveIfSame);
+        var restored = ValidateRestore(backup, historyName, current);
         var temporary = WriteTemporary(FilePath, backup);
         try
         {
@@ -250,21 +259,37 @@ public sealed partial class ProjectStore : IDisposable
         return HistoryStorage.Decode(name, File.ReadAllBytes(path));
     }
 
-    private NovelProject ValidateRestore(byte[] backup, string? historyName)
+    private NovelProject? UnchangedRestore(byte[] backup, bool keepLiveIfSame)
+    {
+        if (!Same(backup, ReadCurrent())) throw new ConflictException("恢复期间文件被其他程序修改，请重新打开后重试。");
+        if (keepLiveIfSame && _baseline != null) return null;
+        var restored = Parse(backup);
+        _baseline = new(backup, restored.Id); _project = restored;
+        return restored;
+    }
+
+    private NovelProject ValidateRestore(byte[] backup, string? historyName, byte[]? current)
     {
         var restored = Parse(backup);
-        if (historyName != null)
+        EnsureProjectId(restored.Id);
+        if (_baseline == null && current != null)
         {
-            EnsureProjectId(restored.Id);
-            Images.ValidateReferences(restored, includePending: false);
+            // A fresh store may be rescuing an unreadable main, or restoring a valid unopened one.
+            string? currentId = null;
+            try { currentId = Parse(current).Id; }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException) { }
+            if (currentId != null && currentId != restored.Id)
+                throw new ConflictException("上一版本属于其他作品，未覆盖当前小说。");
         }
+        if (historyName != null) Images.ValidateReferences(restored, includePending: false);
         return restored;
     }
 
     private void SaveDocument(NovelProject project)
     {
-        var previous = ReadCurrent();
-        EnsureUnchanged(previous);
+        // The writer checks these exact bytes inside BEGIN IMMEDIATE before changing
+        // any row. Reuse them for both backups instead of rereading the entire draft.
+        if (_baseline != null && !File.Exists(Location)) EnsureUnchanged(null);
         if (_baseline == null && File.Exists(Location))
             throw new ConflictException("现有小说文档尚未成功读取，未覆盖原文件。");
         project.UpdatedAt = DateTimeOffset.Now;
@@ -273,35 +298,30 @@ public sealed partial class ProjectStore : IDisposable
         if (_baseline == null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Location)!);
-            var files = pending.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-            files[ProjectName] = bytes;
-            SingleFileDocument.CreateNew(Location, files);
+            SingleFileDocument.CreateProject(Location, new Dictionary<string, byte[]> { [ProjectName] = bytes }, pending);
         }
         else
         {
             var document = new SingleFileDocument(Location);
-            var changes = pending.ToDictionary(pair => pair.Key, pair => (byte[]?)pair.Value, StringComparer.OrdinalIgnoreCase);
-            changes[ProjectName] = bytes;
-            if (previous != null)
-            {
-                changes[PreviousName] = previous;
-                AddDocumentHistory(document, changes, previous);
-            }
-            document.WriteFiles(changes, expectedProject: _baseline.Bytes, checkProject: true);
+            var previous = _baseline.Bytes;
+            var changes = new Dictionary<string, byte[]?> { [ProjectName] = bytes, [PreviousName] = previous };
+            AddDocumentHistory(document, changes, previous);
+            document.WriteProject(changes, pending, previous);
         }
         // Retain pending imports on every failure so a complete rescue copy remains possible.
         _baseline = new(bytes, project.Id); _project = project;
         Images.AcceptPending(pending);
     }
 
-    private NovelProject RestoreDocument(string? historyName)
+    private NovelProject? RestoreDocument(string? historyName, bool keepLiveIfSame)
     {
         var document = new SingleFileDocument(Location);
         var current = document.ReadFile(ProjectName);
         if (_baseline != null) EnsureUnchanged(current);
         var backup = document.ReadFile(historyName ?? PreviousName)
             ?? throw new FileNotFoundException(historyName == null ? "小说文档没有上一版本。" : "所选历史版本已不存在，请重新选择。", Location);
-        var restored = ValidateRestore(backup, historyName);
+        if (Same(current, backup)) return UnchangedRestore(backup, keepLiveIfSame);
+        var restored = ValidateRestore(backup, historyName, current);
         var changes = new Dictionary<string, byte[]?> { [ProjectName] = backup };
         if (historyName != null) changes[PreviousName] = current;
         if (current != null) AddDocumentHistory(document, changes, current);

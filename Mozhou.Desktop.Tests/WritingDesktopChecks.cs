@@ -117,6 +117,26 @@ internal static class WritingDesktopChecks
                     "a busy statistics file never blocks saving manuscript text");
             check((bool)Call("Flush")! && (bool)Call("Flush")! && ledger.Read().Net(day) == 4 && w.GoalProgress.Value == 100,
                 "pending statistics retry after lock release without requiring another edit or counting twice");
+            using (var locked = File.Open(ledger.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                w.ContentBox.AppendText("新增");
+                Call("BeginAutoSave");
+                w.ContentBox.AppendText("字");
+                check((bool)Call("TryShowBookshelf")! && writer.Load().Entries[0].Content.EndsWith("新增字"),
+                    "blocked statistics do not prevent returning to the shelf after overlapping saves");
+            }
+            Call("OpenFolder", path);
+            check((bool)Call("Flush")! && ledger.Read().Net(day) == 7, "reopening after a locked shelf transition recovers statistics exactly once");
+            using (var locked = File.Open(ledger.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                w.ContentBox.Text = w.ContentBox.Text[..^1];
+                w.Close();
+            }
+            w = new MainWindow(null);
+            Call("OpenFolder", path);
+            Call("OpenFolder", path);
+            check(ledger.Read().Net(day) == 6 && w.DailyWords.Text.Contains("6"),
+                "statistics survive closing while locked and do not repeat on a second reopen");
         }
         finally { w.Close(); }
     }

@@ -14,23 +14,42 @@ internal static class HistoryStorage
     private const int Header = 12 + SHA256.HashSizeInBytes;
     private const byte Version = 1;
 
-    internal static byte[] Encode(string name, byte[] bytes)
+    // The normal save has one new archive. Bind its compressed prefix directly,
+    // keeping the rental alive only until SQLite has copied the data.
+    internal sealed class Encoder : IDisposable
     {
-        if (!name.StartsWith("backups/", StringComparison.Ordinal) || bytes.Length <= Header) return bytes;
-        // No expansion for small, damaged or already incompressible data.
-        var buffer = ArrayPool<byte>.Shared.Rent(bytes.Length);
-        try
+        private byte[]? _rental;
+
+        internal ArraySegment<byte> Encode(string name, byte[] bytes)
         {
-            if (!BrotliEncoder.TryCompress(bytes, buffer.AsSpan(Header, bytes.Length - Header - 1),
-                    out var written, quality: 2, window: 22)) return bytes;
-            var frame = buffer.AsSpan(0, Header + written);
-            Magic.CopyTo(frame);
-            frame[7] = Version;
-            BinaryPrimitives.WriteInt32LittleEndian(frame[8..], bytes.Length);
-            SHA256.HashData(bytes, frame[12..Header]);
-            return frame.ToArray();
+            if (!name.StartsWith("backups/", StringComparison.Ordinal) || bytes.Length <= Header) return bytes;
+            var buffer = ArrayPool<byte>.Shared.Rent(bytes.Length);
+            try
+            {
+                if (!BrotliEncoder.TryCompress(bytes, buffer.AsSpan(Header, bytes.Length - Header - 1),
+                        out var written, quality: 2, window: 22)) return bytes;
+                var frame = buffer.AsSpan(0, Header + written);
+                Magic.CopyTo(frame);
+                frame[7] = Version;
+                BinaryPrimitives.WriteInt32LittleEndian(frame[8..], bytes.Length);
+                SHA256.HashData(bytes, frame[12..Header]);
+                // Bulk writes must not pin an original-sized buffer for every row.
+                if (_rental != null) return frame.ToArray();
+                _rental = buffer;
+                return new(buffer, 0, frame.Length);
+            }
+            finally
+            {
+                if (!ReferenceEquals(_rental, buffer)) ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
-        finally { ArrayPool<byte>.Shared.Return(buffer); }
+
+        public void Dispose()
+        {
+            if (_rental == null) return;
+            ArrayPool<byte>.Shared.Return(_rental);
+            _rental = null;
+        }
     }
 
     internal static byte[] Decode(string name, byte[] bytes)

@@ -1,15 +1,23 @@
-# 墨舟 Mozhou v0.9.0
+# 墨舟 Mozhou v0.9.1
 
 <img src="Mozhou.Desktop/Assets/Mozhou.png" width="96" height="96" alt="墨舟朱砂折带图标">
 
 墨舟是一款 Windows 本地小说写作工具。你可以在同一个工作台写正文、整理人设和世界观、安排剧情、核对旧稿。离线也能写作，AI 功能按需启用。
 
+## v0.9.1 修复与优化
+
+- 恢复上一版时会核对可读取主稿的作品标识。重复恢复完全相同的内容不会再挤掉旧历史。主稿损坏时仍可尝试从上一版抢救。
+- 导入 EPUB 时保留与目录共页的正文。导入 Word 时区分排版制表位和实际输入的 Tab。
+- 本机统计文件被占用时，已保存正文的字数变化会暂存在写作记录目录，解除占用后保存或重开可补记。若目录本身无法写入，请先处理「统计未同步」提示。
+- 保存长篇时分块核对书稿内容，重复对比时复用校验过的章节。返回书架会清理编辑框、章节列表与关系图。对话区最多显示最近 40 张卡片，书稿保留最近 100 条消息。
+- 参考图按可见范围加载卡片。导入单文件作品时，先在本机缓存暂存原图，再按张写入同一事务。导入中请预留磁盘空间并等待保存完成。
+
 ## Windows x64 下载与启动
 
-- **[安装版 EXE](https://github.com/AkiNariT/mozhou/releases/download/v0.9.0/Mozhou-Setup-0.9.0-x64.exe)**　运行 `Mozhou-Setup-0.9.0-x64.exe`，按提示安装后从桌面或开始菜单启动。安装包自带 .NET 桌面运行环境。
-- **[便携版 ZIP](https://github.com/AkiNariT/mozhou/releases/download/v0.9.0/Mozhou-0.9.0-win-x64.zip)**　将 `Mozhou-0.9.0-win-x64.zip` 完整解压到新的可写目录，再运行 `Mozhou.exe`。保留旧目录，避免覆盖其中的设置或书稿。
+- **[安装版 EXE](https://github.com/AkiNariT/mozhou/releases/download/v0.9.1/Mozhou-Setup-0.9.1-x64.exe)**　运行 `Mozhou-Setup-0.9.1-x64.exe`，按提示安装后从桌面或开始菜单启动。安装包自带 .NET 桌面运行环境。
+- **[便携版 ZIP](https://github.com/AkiNariT/mozhou/releases/download/v0.9.1/Mozhou-0.9.1-win-x64.zip)**　将 `Mozhou-0.9.1-win-x64.zip` 完整解压到新的可写目录，再运行 `Mozhou.exe`。保留旧目录，避免覆盖其中的设置或书稿。
 
-以上为 v0.9.0 的下载地址，文件可用性以 [GitHub Releases](https://github.com/AkiNariT/mozhou/releases) 为准。
+升级前请保存并备份书稿，退出墨舟。可在 [v0.9.1 发布页](https://github.com/AkiNariT/mozhou/releases/tag/v0.9.1) 查看更新说明并下载 SHA-256 校验文件。
 
 ## v0.9.0 创作工具
 
@@ -110,7 +118,7 @@ $work = Join-Path $env:TEMP ('MozhouBuild-' + [guid]::NewGuid().ToString('N'))
 $payload = Join-Path $work 'payload'
 $compiler = Read-Host 'Inno Setup ISCC.exe 的完整路径'
 .\packaging\Publish-Payload.ps1 -WorkDir $work -PayloadDir $payload
-.\packaging\Build-Installer.ps1 -PayloadDir $payload -OutputDir (Join-Path $work 'setup') -IsccPath $compiler -Version 0.9.0
+.\packaging\Build-Installer.ps1 -PayloadDir $payload -OutputDir (Join-Path $work 'setup') -IsccPath $compiler -Version 0.9.1
 ```
 
 安装包中自带的运行时版本由 `packaging/Publish-Payload.ps1` 指定。[Inno Setup](https://jrsoftware.org/isdl.php) · [微软自包含部署说明](https://learn.microsoft.com/en-us/dotnet/core/deploying/)

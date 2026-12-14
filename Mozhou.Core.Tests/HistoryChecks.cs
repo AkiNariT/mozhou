@@ -75,6 +75,42 @@ internal static partial class SingleFileDocumentChecks
         });
         foreach (var format in new[] { "series.mozhou", "folder" })
         {
+            yield return ($"History {format} rejects another novel's previous save even before Load, but still rescues a broken main", dir =>
+            {
+                var path = Path.Combine(dir, format);
+                using var store = new ProjectStore(path);
+                var book = new NovelProject { Title = "第一部" };
+                store.Save(book); book.Title = "第一部修订"; store.Save(book);
+                var log = store.ListHistory();
+                void Seed(string name, byte[] bytes)
+                {
+                    if (store.IsDocument) new SingleFileDocument(path).WriteFiles(new Dictionary<string,byte[]?> { [name] = bytes });
+                    else File.WriteAllBytes(Path.Combine(path, name), bytes);
+                }
+                Seed(Previous, JsonSerializer.SerializeToUtf8Bytes(new NovelProject { Title = "别的书" }));
+                Throws<ConflictException>(() => store.RestorePrevious());
+                using var unopened = new ProjectStore(path);
+                Throws<ConflictException>(() => unopened.RestorePrevious());
+                True(store.Load().Id == book.Id && store.ListHistory().SequenceEqual(log), "foreign backup changed the current book");
+                Seed(Previous, JsonSerializer.SerializeToUtf8Bytes(book));
+                Seed(Project, "{broken"u8.ToArray());
+                True(unopened.RestorePrevious().Id == book.Id, "failed to rescue a damaged main without a baseline");
+            });
+            yield return ($"History {format} repeated and identical restores preserve all versions and the undo target", dir =>
+            {
+                var path = Path.Combine(dir, format);
+                using var store = new ProjectStore(path);
+                var book = new NovelProject { Title = "同名" };
+                for (int i = 1; i <= 30; i++) { book.Description = i.ToString(); store.Save(book); }
+                True(store.RestorePrevious().Description == "29", "metadata-only change was ignored");
+                var names = store.ListHistory();
+                True(names.Count == 30 && store.RestorePrevious().Description == "29"
+                    && store.ListHistory().SequenceEqual(names), "repeat previous evicted a valid archive");
+                True(store.RestoreHistory(names[0]).Description == "30", "undo failed");
+                var afterUndo = store.ListHistory();
+                True(store.RestoreHistory(names[0]).Description == "30" && store.ListHistory().SequenceEqual(afterUndo)
+                    && store.RestorePrevious().Description == "29", "an identical named restore rotated the previous version");
+            });
             yield return ($"History {format} restores an older snapshot, keeps chat and reverses via previous", dir =>
             {
                 var path = Path.Combine(dir, format);
