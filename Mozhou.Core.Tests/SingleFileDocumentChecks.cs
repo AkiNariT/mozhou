@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Mozhou.Core;
 
-internal static class SingleFileDocumentChecks
+internal static partial class SingleFileDocumentChecks
 {
     private const string Project = "project.mozhou.json";
     private const string Image = "assets/images/0123456789abcdef0123456789abcdef.png";
@@ -11,6 +11,7 @@ internal static class SingleFileDocumentChecks
 
     internal static readonly (string Name, Action<string> Test)[] Cases =
     [
+        .. HistoryCases(),
         ("Single file preserves Unicode, raw history, chat and image bytes", dir =>
         {
             var path = Path.Combine(dir, "中文🌊小说.mozhou");
@@ -104,7 +105,10 @@ internal static class SingleFileDocumentChecks
         ("Single file waits for competing writer then checks its committed baseline", dir =>
         {
             var document = Create(dir);
-            using var raw = new RawDatabase(document.Path); raw.Execute("BEGIN IMMEDIATE");
+            using var raw = new RawDatabase(document.Path);
+            // Allow the fixture's COMMIT to wait out the other connection's short header read.
+            // The production writer must still wait and reject the stale baseline below.
+            raw.Execute("PRAGMA busy_timeout=1500"); raw.Execute("BEGIN IMMEDIATE");
             var save = Task.Run(() => document.WriteFiles(new Dictionary<string, byte[]?> { [Project] = [8] }, Original, true));
             Thread.Sleep(150); True(!save.IsCompleted, "save bypassed held writer lock");
             raw.Execute("UPDATE files SET content=x'09' WHERE name='project.mozhou.json'"); raw.Execute("COMMIT");

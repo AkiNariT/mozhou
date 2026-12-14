@@ -12,6 +12,7 @@ internal static class DocumentProjectChecks
 
     internal static readonly (string Name, Action<string> Test)[] Cases =
     [
+        .. ProjectConflictChecks.Cases,
         ("Document save and load persist in the main file without creating an image cache", dir =>
         {
             var path = DocumentPath(dir, "novel");

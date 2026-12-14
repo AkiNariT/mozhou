@@ -8,7 +8,8 @@ public sealed class SingleFileDocument
 {
     private const string ProjectName = "project.mozhou.json", ChatName = "assistant-chat.json";
     private const int ApplicationId = 0x4D5A4831;
-    private const int MaximumJsonBytes = 64 * 1024 * 1024, MaximumImageBytes = 25 * 1024 * 1024;
+    internal const int MaximumJsonBytes = 64 * 1024 * 1024;
+    private const int MaximumImageBytes = 25 * 1024 * 1024;
     private const string TableSql = "CREATE TABLE files (name TEXT PRIMARY KEY, content BLOB NOT NULL)";
     public string Path { get; }
 
@@ -24,6 +25,13 @@ public sealed class SingleFileDocument
         ValidateName(name);
         using var database = OpenValidated(false);
         return Read(database, name);
+    }
+
+    internal byte[]? ReadChat(Action<byte[]?> verifyBook)
+    {
+        using var database = OpenValidated(false);
+        verifyBook(Read(database, ProjectName));
+        return Read(database, ChatName);
     }
 
     public IReadOnlyList<string> ListFiles(string prefix = "")
@@ -44,17 +52,28 @@ public sealed class SingleFileDocument
 
     public void WriteFiles(IReadOnlyDictionary<string, byte[]?> changes,
         byte[]? expectedProject = null, bool checkProject = false, byte[]? expectedChat = null, bool checkChat = false)
+        => WriteFilesCore(changes, expectedProject, checkProject, expectedChat, checkChat, null);
+
+    internal void WriteChat(byte[] bytes, byte[]? expectedChat, Action<byte[]?> verifyBook)
+        => WriteFilesCore(new Dictionary<string, byte[]?> { [ChatName] = bytes }, null, false, expectedChat, true, verifyBook);
+
+    private void WriteFilesCore(IReadOnlyDictionary<string, byte[]?> changes, byte[]? expectedProject, bool checkProject,
+        byte[]? expectedChat, bool checkChat, Action<byte[]?>? verifyBook)
     {
         ArgumentNullException.ThrowIfNull(changes);
         // Validate the complete change set before acquiring the writer lock or modifying any row.
         foreach (var (name, bytes) in changes) { ValidateName(name); if (bytes is not null) ValidateLength(name, bytes.Length); }
+        // Compress before BEGIN IMMEDIATE so other windows can keep writing while we prepare the snapshot.
+        var prepared = changes.Select(item => (item.Key, Bytes: item.Value is null ? null : HistoryStorage.Encode(item.Key, item.Value))).ToArray();
         using var database = OpenValidated(true);
+        // The path may have been replaced after the editor loaded it. Check the exact transaction being written.
+        verifyBook?.Invoke(Read(database, ProjectName));
         if (checkProject && !Same(expectedProject, Read(database, ProjectName)))
             throw new ConflictException("小说已被其他窗口修改，请重新打开后再保存。");
         if (checkChat && !Same(expectedChat, Read(database, ChatName)))
             throw new ConflictException("小说对话已被其他窗口修改，请重新打开后再保存。");
         ValidateUniqueNames(database, changes);
-        foreach (var (name, bytes) in changes)
+        foreach (var (name, bytes) in prepared)
         {
             using var statement = database.Prepare(bytes is null
                 ? "DELETE FROM files WHERE name=?1"
@@ -67,6 +86,10 @@ public sealed class SingleFileDocument
     }
 
     public static void CreateNew(string path, IEnumerable<KeyValuePair<string, byte[]>> files)
+        => CreateNew(path, files, null);
+
+    private static void CreateNew(string path, IEnumerable<KeyValuePair<string, byte[]>> files,
+        Action<SingleFileDocument>? prepareSnapshot)
     {
         ArgumentNullException.ThrowIfNull(files);
         var destination = NewDestination(path, true);
@@ -88,33 +111,37 @@ public sealed class SingleFileDocument
                     if (bytes is null) throw new InvalidDataException("小说容器文件内容不能为空引用。");
                     ValidateLength(name, bytes.Length);
                     using var statement = database.Prepare("INSERT INTO files(name,content) VALUES(?1,?2)");
-                    statement.BindText(1, name); statement.BindBlob(2, bytes); statement.Step();
+                    statement.BindText(1, name); statement.BindBlob(2, HistoryStorage.Encode(name, bytes)); statement.Step();
                 }
                 database.Execute("COMMIT");
             }
+            prepareSnapshot?.Invoke(new SingleFileDocument(temporary));
             Publish(temporary, destination);
         }
         finally { DeleteTemporary(temporary); }
     }
 
-    public void CopyTo(string destination)
+    public void CopyTo(string destination) => CopyTo(destination, null);
+
+    internal void CopyTo(string destination, Action<SingleFileDocument>? prepareSnapshot)
     {
-        var target = NewDestination(destination, true);
-        var temporary = ReserveTemporary(target);
-        try
+        // Copy logical rows in one read transaction, not free SQLite pages. This also compacts
+        // old uncompressed histories without migrating the user's only copy in place.
+        CreateNew(destination, SnapshotFiles(), prepareSnapshot);
+    }
+
+    private IEnumerable<KeyValuePair<string, byte[]>> SnapshotFiles()
+    {
+        using var source = OpenValidated(false);
+        using var rows = source.Prepare("SELECT name,length(content),content FROM files ORDER BY name");
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (rows.Step())
         {
-            using (var source = OpenValidated(false))
-            using (var copy = new NativeSqlite(temporary, true))
-            {
-                if (copy.Text("PRAGMA journal_mode=DELETE") != "delete") throw new IOException("无法启用小说安全保存日志。");
-                // The source read transaction fixes one consistent version across all backup steps.
-                source.BackupTo(copy);
-                ValidateSchema(copy);
-                ValidateContents(copy);
-            }
-            Publish(temporary, target);
+            var name = rows.Text(0, 960); ValidateName(name);
+            if (!names.Add(name)) throw new InvalidDataException("小说容器包含重复文件名。");
+            ValidateLength(name, rows.Integer(1));
+            yield return new(name, HistoryStorage.Decode(name, rows.Blob(2, MaximumBytes(name))));
         }
-        finally { DeleteTemporary(temporary); }
     }
 
     public void ExportZip(string destination)
@@ -123,20 +150,12 @@ public sealed class SingleFileDocument
         var temporary = ReserveTemporary(target);
         try
         {
-            using (var source = OpenValidated(false))
             using (var output = new FileStream(temporary, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 using (var archive = new ZipArchive(output, ZipArchiveMode.Create, true))
-                using (var rows = source.Prepare("SELECT name,length(content),content FROM files ORDER BY name"))
                 {
-                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    while (rows.Step())
+                    foreach (var (name, bytes) in SnapshotFiles())
                     {
-                        var name = rows.Text(0, 960); ValidateName(name);
-                        if (!names.Add(name)) throw new InvalidDataException("小说容器包含重复文件名。");
-                        ValidateLength(name, rows.Integer(1));
-                        // Only the current row's BLOB is materialized, never the complete image library.
-                        var bytes = rows.Blob(2, MaximumBytes(name));
                         using var entry = archive.CreateEntry(name, CompressionLevel.Optimal).Open();
                         entry.Write(bytes);
                     }
@@ -209,20 +228,7 @@ public sealed class SingleFileDocument
         ValidateLength(name, statement.Integer(0));
         var bytes = statement.Blob(1, MaximumBytes(name));
         if (statement.Step()) throw new InvalidDataException("小说容器包含重复文件名。");
-        return bytes;
-    }
-
-    private static void ValidateContents(NativeSqlite database)
-    {
-        using var rows = database.Prepare("SELECT name,length(content),typeof(content) FROM files");
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (rows.Step())
-        {
-            var name = rows.Text(0, 960); ValidateName(name);
-            if (!names.Add(name)) throw new InvalidDataException("小说容器包含重复文件名。");
-            if (rows.Text(2, 16) != "blob") throw new InvalidDataException("小说容器内容字段不是二进制数据。");
-            ValidateLength(name, rows.Integer(1));
-        }
+        return HistoryStorage.Decode(name, bytes);
     }
 
     private static void ValidateUniqueNames(NativeSqlite database, IReadOnlyDictionary<string, byte[]?> changes)
@@ -254,7 +260,7 @@ public sealed class SingleFileDocument
         if (length < 0 || length > MaximumBytes(name)) throw new InvalidDataException("小说容器中的单个文件超过大小限制（图片 25 MiB，JSON 64 MiB）。");
     }
 
-    private static void ValidateName(string name)
+    internal static void ValidateName(string name)
     {
         if (string.IsNullOrEmpty(name) || name.Length > 240 || name.Contains("..", StringComparison.Ordinal) || name.Contains('\\') || name.Contains('\0'))
             throw new InvalidDataException("小说内部文件名无效。");
@@ -288,7 +294,8 @@ public sealed class SingleFileDocument
     }
     private static string ReserveTemporary(string destination)
     {
-        var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        // Keep the temporary database and its SQLite journal short even for long destination names.
+        var temporary = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(destination)!, System.IO.Path.GetRandomFileName());
         using var reserve = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         return temporary;
     }

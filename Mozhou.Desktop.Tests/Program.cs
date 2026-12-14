@@ -13,6 +13,17 @@ internal static class Program
     {
         ProfileMigrationChecks.Run(Check);
         var app = new App(); app.InitializeComponent();
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        EditorWorkflowChecks.Run(Check);
+        HistoryRestoreChecks.Run(Check);
+        AppearanceChecks.Run(Check);
+        StoryDesktopChecks.Run(Check);
+        WriterAiChecks.Run(Check);
+        WritingDesktopChecks.Run(Check);
+        ChapterDesktopChecks.Run(Check);
+        ExchangeDesktopChecks.Run(Check);
+        TextToolsDesktopChecks.Run(Check);
+        ApiDesktopChecks.Run(Check);
         var dir = Path.Combine(AppContext.BaseDirectory, "fixtures", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var store = new ProjectStore(dir); var p = ProjectContent.CreateDemo();

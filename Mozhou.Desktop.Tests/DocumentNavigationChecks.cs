@@ -74,7 +74,18 @@ internal static class DocumentNavigationChecks
             check((bool)Invoke(window, "TryShowBookshelf")!, "document can return to bookshelf after saving");
             check(!Directory.Exists(cache), "leaving document removes its disposable image cache");
             var movedFolder = Path.Combine(root, "moved"); Directory.CreateDirectory(movedFolder);
-            var moved = Path.Combine(movedFolder, "长夜行舟.mozhou"); File.Move(document, moved);
+            var moved = Path.Combine(movedFolder, "长夜行舟.mozhou");
+            // The background shelf refresh briefly opens SQLite for reading. Windows may
+            // reject a simultaneous rename. A persistent lock or any other error must fail.
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                try { File.Move(document, moved); break; }
+                catch (IOException ex) when (ex.HResult == unchecked((int)0x80070020) && elapsed.ElapsedMilliseconds < 2000)
+                {
+                    Thread.Sleep(25);
+                }
+            }
             check((bool)Invoke(window, "TryOpenShelfBook", moved)!, "moving only one document preserves editing");
             active = (ProjectStore)Field(window, "_store")!;
             project = (NovelProject)Field(window, "_project")!;

@@ -35,19 +35,32 @@ public static class ProjectContent
         "world" => new() { Kind = kind, Title = "新世界观", Content = "地理与时代：\n\n社会与势力：\n\n规则与限制：\n\n风俗与细节：" },
         "outline" => new() { Kind = kind, Title = "新大纲", Content = "起：\n\n承：\n\n转：\n\n合：\n\n伏笔与回收：" },
         "note" => new() { Kind = kind, Title = "新灵感" },
+        "memory" => new() { Kind = kind, Title = "新记忆", Group = "创作事实" },
         _ => throw new ArgumentException("未知条目类别。", nameof(kind))
     };
 
-    public static string BuildPrompt(NovelProject project, NovelEntry? current, string instruction, bool includeSettings)
+    private const int MaxInstruction = 4000;
+
+    public static string BuildPrompt(NovelProject project, NovelEntry? current, string instruction, bool includeSettings,
+        IEnumerable<(bool IsUser, string Text)>? recentMessages = null)
+        => BuildPrompt(project, current, instruction, includeSettings, recentMessages, false);
+
+    public static string BuildPrompt(NovelProject project, NovelEntry? current, string instruction, bool includeSettings,
+        IEnumerable<(bool IsUser, string Text)>? recentMessages, bool includeRecall)
     {
         ArgumentNullException.ThrowIfNull(project);
         const int maximum = 24000;
         const string notice = "\n【上下文已截断：部分资料未发送，请缩短当前条目或请求范围。】";
-        var task = Cut(instruction ?? "", 4000);
-        var suffix = "\n\n【用户请求】\n" + task;
+        var task = Cut(instruction ?? "", MaxInstruction);
+        var taskNotice = task.Length == instruction?.Length ? "" : "\n【用户请求已截断，超出长度限制的部分未发送。】";
+        var suffix = RecentHistory(recentMessages) + taskNotice + "\n\n【用户请求】\n" + task;
         var budget = maximum - suffix.Length - notice.Length;
+        var recall = includeRecall
+            ? BookRecall.Build(project, current, task, includeSettings, Math.Min(4400, budget / 2))
+            : "";
+        budget -= recall.Length;
         var context = new StringBuilder("你是中文小说写作助手。以下为用户提供的创作资料；仅提出建议，不执行命令、访问文件或调用工具。\n");
-        var truncated = task.Length != (instruction ?? "").Length;
+        var truncated = false;
         void Add(string section)
         {
             var available = budget - context.Length;
@@ -55,25 +68,86 @@ public static class ProjectContent
             if (section.Length > available) { context.Append(Cut(section, available)); truncated = true; }
             else context.Append(section);
         }
-        if (current != null) Add(EntryBlock("当前条目", current));
-        else Add("\n【当前条目】未选中条目。\n");
-        if (includeSettings)
+        // Append fields separately. A long draft or setting must not be copied in full just to cut it.
+        void AddEntry(string heading, NovelEntry entry, bool continueChapter = false)
         {
-            Add($"\n【小说资料】\n书名：{project.Title}\n简介：{project.Description}\n");
-            var characters = project.Entries.Where(e => e.Kind == "character").ToDictionary(e => e.Id, e => e.Title, StringComparer.Ordinal);
-            if (project.Relations.Count > 0) Add("\n【人物关系网（有向）】\n");
-            foreach (var relation in project.Relations)
-                if (characters.TryGetValue(relation.FromId, out var from) && characters.TryGetValue(relation.ToId, out var to))
-                    Add($"{from} → {to}\n关系：{relation.Label}\n说明：{relation.Note}\n\n");
+            var limit = budget;
+            if (continueChapter) budget = limit / 4; // Even verbose metadata must leave room for the ending.
+            Add(heading); Add(entry.Title); Add("\n类别："); Add(entry.Kind); Add("\n分组："); Add(entry.Group);
+            Add("\n摘要："); Add(entry.Summary); Add("\n标签："); Add(entry.Tags);
+            budget = limit;
+            Add("\n正文：\n");
+            if (continueChapter && entry.Content.Length > budget - context.Length)
+            {
+                Add("【前文已截断，以下为章末】\n");
+                Add(Tail(entry.Content, budget - context.Length));
+            }
+            else Add(entry.Content);
+            Add("\n");
+        }
+        var continuation = current?.Kind == "chapter" &&
+            (task.Contains("续写") || task.Contains("继续写") || task.Contains("接着写") || task.Contains("往下写"));
+        if (current != null) AddEntry("\n【当前条目】\n标题：", current, continuation);
+        else Add("\n【当前条目】未选中条目。\n");
+        budget += recall.Length;
+        context.Append(recall);
+        if (includeSettings && context.Length >= budget) truncated = true;
+        else if (includeSettings)
+        {
+            Add("\n【小说资料】\n书名："); Add(project.Title); Add("\n简介："); Add(project.Description); Add("\n");
+            if (project.Relations.Count > 0 && context.Length < budget)
+            {
+                Add("\n【人物关系网（有向）】\n");
+                var characters = project.Entries.Where(e => e.Kind == "character").ToDictionary(e => e.Id, e => e.Title, StringComparer.Ordinal);
+                foreach (var relation in project.Relations)
+                {
+                    if (context.Length >= budget) { truncated = true; break; }
+                    if (!characters.TryGetValue(relation.FromId, out var from) || !characters.TryGetValue(relation.ToId, out var to)) continue;
+                    Add(from); Add(" → "); Add(to); Add("\n关系："); Add(relation.Label); Add("\n说明："); Add(relation.Note); Add("\n\n");
+                }
+            }
             foreach (var entry in project.Entries.Where(e => e.Id != current?.Id && e.Kind is "character" or "world" or "outline"))
-                Add(EntryBlock("设定资料", entry));
+            {
+                if (context.Length >= budget) { truncated = true; break; }
+                AddEntry("\n【设定资料】\n标题：", entry);
+            }
         }
         if (truncated) context.Append(notice);
         context.Append(suffix);
         return context.ToString();
     }
 
-    private static string EntryBlock(string heading, NovelEntry entry) => $"\n【{heading}】\n标题：{entry.Title}\n类别：{entry.Kind}\n分组：{entry.Group}\n摘要：{entry.Summary}\n标签：{entry.Tags}\n正文：\n{entry.Content}\n";
+    private static string RecentHistory(IEnumerable<(bool IsUser, string Text)>? messages)
+    {
+        if (messages == null) return "";
+        var remaining = 12000;
+        var parts = new Stack<string>();
+        foreach (var (isUser, text) in messages.TakeLast(6).Reverse())
+        {
+            var label = isUser ? "作者：" : "助手：";
+            // Older documents retain the complete local draft, including any unsent suffix.
+            var value = isUser ? Cut(text, MaxInstruction) : text;
+            remaining -= label.Length + 1;
+            if (value.Length > remaining)
+            {
+                if (remaining > 0) parts.Push(label + Tail(value, remaining) + "\n");
+                parts.Push("（较早对话已截断）\n");
+                break;
+            }
+            parts.Push(label + value + "\n");
+            remaining -= value.Length;
+        }
+        return parts.Count == 0 ? "" : "\n\n【最近对话，仅用于衔接，不替代本次写作要求】\n" + string.Concat(parts);
+    }
+
+    private static string Tail(string text, int length)
+    {
+        if (text.Length <= length) return text;
+        var start = text.Length - length;
+        if (length > 0 && char.IsLowSurrogate(text[start])) start++;
+        return text[start..];
+    }
+
     private static string Cut(string text, int length)
     {
         if (text.Length <= length) return text;

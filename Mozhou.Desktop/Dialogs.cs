@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -96,6 +98,61 @@ public static class Dialogs
         }
     }
 
+    internal static string HistoryLabel(string name)
+    {
+        var file = Path.GetFileName(name);
+        const string prefix = "project-", format = "yyyyMMdd-HHmmss-fffffff";
+        if (file.StartsWith(prefix, StringComparison.Ordinal) && file.Length >= prefix.Length + format.Length &&
+            DateTimeOffset.TryParseExact(file.AsSpan(prefix.Length, format.Length), format, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var utc))
+            return utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+        return file;
+    }
+
+    internal static string? SelectHistory(Window owner, IReadOnlyList<string> names)
+    {
+        if (names.Count == 0)
+        {
+            MessageBox.Show(owner, "还没有历史版本。下次保存修改时，当前稿件会自动归档。", "恢复历史版本");
+            return null;
+        }
+        var window = Shell(owner, "恢复历史版本", 500, 520);
+        var panel = new DockPanel { Margin = new Thickness(24) };
+        window.Content = panel;
+        var caption = new TextBlock { Text = $"请选择要恢复的稿件，共 {names.Count} 份历史", FontSize = 16 };
+        DockPanel.SetDock(caption, Dock.Top);
+        panel.Children.Add(caption);
+        var hint = new TextBlock
+        {
+            Text = "归档时间按本地时间显示。恢复前的稿件会保留，聊天记录不变。",
+            Foreground = (Brush)owner.FindResource("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 16)
+        };
+        DockPanel.SetDock(hint, Dock.Top);
+        panel.Children.Add(hint);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
+        DockPanel.SetDock(actions, Dock.Bottom);
+        panel.Children.Add(actions);
+        actions.Children.Add(new Button { Content = "取消", IsCancel = true, Margin = new Thickness(0, 0, 10, 0) });
+        var restore = new Button { Content = "恢复所选版本…", IsEnabled = false, Style = (Style)owner.FindResource("Primary") };
+        actions.Children.Add(restore);
+        var list = new ListBox
+        {
+            ItemsSource = names.Select((name, i) => $"{i + 1:00}     {HistoryLabel(name)}").ToList(),
+            Background = (Brush)owner.FindResource("Paper"), BorderBrush = (Brush)owner.FindResource("Line")
+        };
+        System.Windows.Automation.AutomationProperties.SetName(list, "历史版本归档时间");
+        list.SelectionChanged += (_, _) => restore.IsEnabled = list.SelectedIndex >= 0;
+        panel.Children.Add(list);
+        restore.Click += (_, _) =>
+        {
+            if (list.SelectedIndex < 0) return;
+            if (MessageBox.Show(window, $"确认恢复所选版本？\n{list.SelectedItem}\n\n当前稿件将保留在「恢复上一次保存」中，聊天记录不变。",
+                "确认恢复", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+                window.DialogResult = true;
+        };
+        return window.ShowDialog() == true ? names[list.SelectedIndex] : null;
+    }
+
     public static void Text(Window owner, string title, string text)
     {
         var window = Shell(owner, title, 800, 650);
@@ -115,12 +172,12 @@ public static class Dialogs
         var to = new ComboBox { ItemsSource = people, DisplayMemberPath = "Title", SelectedValuePath = "Id", SelectedValue = relation.ToId };
         if (from.SelectedIndex < 0) from.SelectedIndex = 0;
         if (to.SelectedIndex < 0) to.SelectedIndex = people.Count > 1 ? 1 : 0;
-        void AddField(string label, Control field) { panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 6), Foreground = Brushes.Gray, FontSize = 12 }); field.Margin = new Thickness(0, 0, 0, 14); panel.Children.Add(field); }
+        void AddField(string label, Control field) { panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 6), Foreground = (Brush)owner.FindResource("Muted"), FontSize = 12 }); field.Margin = new Thickness(0, 0, 0, 14); panel.Children.Add(field); }
         AddField("关系起点", from); AddField("关系指向", to);
         var name = new TextBox { Text = relation.Label }; AddField("关系名称，例如：信任、师徒、暗恋、怀疑", name);
         var note = new TextBox { Text = relation.Note, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 95, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; AddField("关系说明 / 发生章节", note);
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        if (!creating) { var del = new Button { Content = "删除关系", Foreground = Brushes.IndianRed, Margin = new Thickness(0, 0, 12, 0) }; del.Click += (_, _) => { if (MessageBox.Show(window, "删除这条关系？人物档案会保留。", "删除关系", MessageBoxButton.YesNo) == MessageBoxResult.Yes) { delete = true; window.DialogResult = true; } }; row.Children.Add(del); }
+        if (!creating) { var del = new Button { Content = "删除关系", Foreground = (Brush)owner.FindResource("ErrorInk"), Margin = new Thickness(0, 0, 12, 0) }; del.Click += (_, _) => { if (MessageBox.Show(window, "删除这条关系？人物档案会保留。", "删除关系", MessageBoxButton.YesNo) == MessageBoxResult.Yes) { delete = true; window.DialogResult = true; } }; row.Children.Add(del); }
         row.Children.Add(new Button { Content = "取消", IsCancel = true, Margin = new Thickness(0, 0, 10, 0) });
         var save = new Button { Content = "保存关系", Style = (Style)owner.FindResource("Primary") }; row.Children.Add(save);
         save.Click += (_, _) => {

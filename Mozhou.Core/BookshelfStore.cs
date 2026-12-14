@@ -17,25 +17,61 @@ public sealed class BookshelfStore(string dataRoot)
         return ReadCurrent();
     }
 
-    public IReadOnlyList<ShelfBook> Refresh()
+    public IReadOnlyList<ShelfBook> Refresh(CancellationToken cancellation = default)
     {
-        using var gate = AcquireIndexLock();
-        var books = ReadCurrent();
-        if (!Exists) return books;
-        for (var i = 0; i < books.Count; i++)
+        // Never hold the index lock while opening novels (including offline drives).
+        var initial = Read();
+        var updates = new Dictionary<string, (ShelfBook Before, ShelfBook After)>(FolderComparer);
+        foreach (var cached in initial)
         {
-            var cached = books[i];
+            cancellation.ThrowIfCancellationRequested();
+            ShelfBook next;
             try
             {
                 using var store = new ProjectStore(cached.Folder);
-                books[i] = Snapshot(cached.Folder, store.Load(), cached.LastOpenedAt);
+                var file = new FileInfo(store.FilePath);
+                var length = file.Length;
+                var ticks = file.LastWriteTimeUtc.Ticks;
+                if (cached.IsAvailable && cached.SourceBytes == length && cached.SourceWriteTicks == ticks) continue;
+                next = Snapshot(cached.Folder, store.Load(), cached.LastOpenedAt);
+                file.Refresh();
+                if (file.Exists && length == file.Length && ticks == file.LastWriteTimeUtc.Ticks)
+                {
+                    next.SourceBytes = length;
+                    next.SourceWriteTicks = ticks;
+                }
             }
             catch (Exception ex) when (IsUnreadableProject(ex))
             {
-                // Keep the cached title and statistics so the user can locate or recover the book.
-                cached.IsAvailable = false; cached.Problem = ex.Message;
+                if (!cached.IsAvailable && cached.Problem == ex.Message) continue;
+                next = new ShelfBook
+                {
+                    Folder = cached.Folder, Title = cached.Title, Description = cached.Description,
+                    ChapterCount = cached.ChapterCount, WordCount = cached.WordCount,
+                    UpdatedAt = cached.UpdatedAt, LastOpenedAt = cached.LastOpenedAt, Problem = ex.Message
+                };
             }
+            updates[cached.Folder] = (cached, next);
         }
+        cancellation.ThrowIfCancellationRequested();
+        if (updates.Count == 0) return initial;
+        using var gate = AcquireIndexLock();
+        var books = ReadCurrent();
+        var changed = false;
+        for (int i = 0; i < books.Count; i++)
+        {
+            var current = books[i];
+            if (!updates.TryGetValue(current.Folder, out var update)) continue;
+            var old = update.Before;
+            // Another window may have forgotten, reopened or refreshed the book in the meantime.
+            if (current.LastOpenedAt != old.LastOpenedAt || current.UpdatedAt != old.UpdatedAt ||
+                current.SourceBytes != old.SourceBytes || current.SourceWriteTicks != old.SourceWriteTicks ||
+                current.IsAvailable != old.IsAvailable || current.Problem != old.Problem) continue;
+            books[i] = update.After;
+            changed = true;
+        }
+        cancellation.ThrowIfCancellationRequested();
+        if (!changed) return books;
         var sorted = Sort(books); WriteCurrent(sorted); return sorted;
     }
 

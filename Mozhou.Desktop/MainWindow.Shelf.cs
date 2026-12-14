@@ -11,12 +11,14 @@ public partial class MainWindow
     private readonly BookshelfStore _bookshelf = new(SettingsStore.DataRoot);
     private bool _onShelf = true;
     private string? _shelfNotice;
+    private CancellationTokenSource? _shelfRefresh;
 
     private void WireBookshelf()
     {
         ShelfPane.OpenRequested += folder => TryOpenShelfBook(folder);
         ShelfPane.NewRequested += () => NewProjectClick(this, new RoutedEventArgs());
         ShelfPane.OpenExistingRequested += () => OpenProjectClick(this, new RoutedEventArgs());
+        ShelfPane.ImportExchangeRequested += () => ImportBookClick(this, new RoutedEventArgs());
         ShelfPane.ForgetRequested += ForgetShelfBook;
         ShelfPane.LocateRequested += LocateShelfBook;
         ShelfPane.MaintenanceRequested += ShowMaintenance;
@@ -51,6 +53,7 @@ public partial class MainWindow
         ClearReferenceImages();
         _store?.Dispose();
         _store = null; _selected = null; _project = new NovelProject(); _dirty = false;
+        _replacementUndo = null; _ledger = null; _pendingWords.Clear();
         PromptBox.Clear(); ClearChatForProject();
         ShowBookshelf();
         return true;
@@ -69,12 +72,38 @@ public partial class MainWindow
 
     private void RefreshBookshelf()
     {
-        try { ShelfPane.SetBooks(_bookshelf.Refresh()); ShelfPane.SetNotice(_shelfNotice); }
-        catch (Exception ex)
+        StopShelfRefresh();
+        _shelfRefresh = new CancellationTokenSource();
+        var token = _shelfRefresh.Token;
+        ShelfPane.SetNotice(_shelfNotice);
+        _ = Task.Run(() =>
         {
-            ShelfPane.SetBooks([]);
-            ShelfPane.SetNotice("书架列表暂时无法读取，小说文件仍保存在原目录。可通过“打开 / 导入小说”继续写作。\n" + ex.Message);
-        }
+            void Publish(Action display)
+            {
+                if (!token.IsCancellationRequested)
+                    Dispatcher.InvokeAsync(() => { if (!token.IsCancellationRequested && _onShelf) display(); });
+            }
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                var cached = _bookshelf.Read();
+                Publish(() => ShelfPane.SetBooks(cached));
+                var updated = _bookshelf.Refresh(token);
+                Publish(() => ShelfPane.SetBooks(updated));
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                Publish(() => ShelfPane.SetNotice("书架列表暂时无法刷新，小说文件仍保存在原目录。可通过“打开 / 导入小说”继续写作。\n" + ex.Message));
+            }
+        });
+    }
+
+    private void StopShelfRefresh()
+    {
+        _shelfRefresh?.Cancel();
+        _shelfRefresh?.Dispose();
+        _shelfRefresh = null;
     }
 
     private bool TryOpenShelfBook(string folder)
@@ -92,6 +121,7 @@ public partial class MainWindow
 
     private void ShowEditor()
     {
+        StopShelfRefresh();
         if (_focus) FocusClick(this, new RoutedEventArgs());
         _onShelf = false;
         ShelfPane.Visibility = Visibility.Collapsed;

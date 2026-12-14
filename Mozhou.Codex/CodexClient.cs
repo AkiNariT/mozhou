@@ -23,7 +23,9 @@ public sealed class CodexClient(string executablePath, string workingDirectory) 
     private ActiveTurn? active;
     private long nextId;
     private bool disposed;
+    private volatile bool stopped;
     private CodexStatus? status;
+    public bool IsConnected => !disposed && !stopped && status?.IsChatGpt == true && process is { HasExited: false };
     public IReadOnlyList<CodexModel> Models { get; private set; } = Array.Empty<CodexModel>();
 
     private sealed class ActiveTurn(string threadId, Action<string>? onDelta)
@@ -80,7 +82,7 @@ public sealed class CodexClient(string executablePath, string workingDirectory) 
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (status != null && process is { HasExited: false }) return status;
+            if (!stopped && status != null && process is { HasExited: false }) return status;
             if (process != null) throw new InvalidOperationException("Codex 已退出，请重新连接。");
             Directory.CreateDirectory(workingDirectory);
             var start = new ProcessStartInfo(Path.GetFullPath(executablePath))
@@ -141,6 +143,7 @@ public sealed class CodexClient(string executablePath, string workingDirectory) 
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            if (stopped) throw new IOException("Codex 进程已退出，请重新连接。");
             if (status?.IsChatGpt != true) throw new InvalidOperationException("请先连接已登录的 ChatGPT 账号。");
             var accountNow = await RpcAsync("account/read", new { refreshToken = false }, deadline.Token).ConfigureAwait(false);
             if (!accountNow.TryGetProperty("account", out var current) || current.ValueKind != JsonValueKind.Object || Str(current,"type") != "chatgpt")
@@ -191,7 +194,7 @@ public sealed class CodexClient(string executablePath, string workingDirectory) 
         finally
         {
             lock (activeLock) if (ReferenceEquals(active, turn)) active = null;
-            if (!disposed && turn != null && process is { HasExited: false })
+            if (!disposed && !stopped && turn != null && process is { HasExited: false })
             {
                 try { using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2)); await RpcAsync("thread/unsubscribe", new { threadId = turn.ThreadId }, cleanup.Token).ConfigureAwait(false); } catch { }
             }
@@ -328,11 +331,13 @@ public sealed class CodexClient(string executablePath, string workingDirectory) 
     private static string? Str(JsonElement element, string key) => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     private void FailAll(Exception error)
     {
+        stopped = true;
         foreach (var p in pending) if (pending.TryRemove(p.Key, out var waiter)) waiter.TrySetException(error);
         lock (activeLock) active?.Completion.TrySetException(error);
     }
     private void StopProcess()
     {
+        stopped = true; // Kill is asynchronous. Do not advertise a usable client while it exits.
         try { if (process is { HasExited: false }) process.Kill(entireProcessTree: true); }
         catch (InvalidOperationException) { }
         catch (System.ComponentModel.Win32Exception) { }

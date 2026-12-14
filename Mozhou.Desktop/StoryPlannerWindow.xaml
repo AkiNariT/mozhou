@@ -1,0 +1,118 @@
+<Window x:Class="Mozhou.Desktop.StoryPlannerWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Style="{StaticResource {x:Type Window}}" Title="剧情时间线" Width="940" Height="672" MinWidth="790" MinHeight="480"
+ WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Closing="BeforeClose">
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+  <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}" Padding="24,18">
+   <DockPanel>
+    <Button DockPanel.Dock="Right" x:Name="NewItem" Content="＋ 新建事件" Style="{StaticResource Primary}" Click="AddClick" VerticalAlignment="Center" Padding="16,9"/>
+    <StackPanel>
+     <TextBlock x:Name="Heading" FontFamily="{DynamicResource DisplayFont}" FontSize="23"/>
+     <TextBlock x:Name="Overview" Margin="0,6,12,0" Foreground="{DynamicResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+  <Grid Grid.Row="1">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="40*"/><ColumnDefinition Width="60*"/></Grid.ColumnDefinitions>
+   <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="16">
+    <DockPanel x:Name="Browser">
+     <Grid DockPanel.Dock="Top">
+      <TextBox x:Name="Search" ToolTip="搜索名称、时间、分类、标签、内容或关联章节" AutomationProperties.Name="搜索名称、内容或章节" TextChanged="ViewChanged"/>
+      <TextBlock Text="搜索名称、内容或关联章节" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="12,0" IsHitTestVisible="False">
+       <TextBlock.Style>
+        <Style TargetType="TextBlock">
+         <Setter Property="Visibility" Value="Collapsed"/>
+         <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+        </Style>
+       </TextBlock.Style>
+      </TextBlock>
+     </Grid>
+     <Grid DockPanel.Dock="Top" Margin="0,8,0,12">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <ComboBox x:Name="Filter" AutomationProperties.Name="筛选" SelectionChanged="ViewChanged"/>
+      <ComboBox Grid.Column="2" x:Name="Order" AutomationProperties.Name="排序" SelectionChanged="ViewChanged"/>
+     </Grid>
+     <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" ToolTip="清空搜索，选择全部和自定顺序后可调整次序">
+       <Button x:Name="Up" Content="↑ 上移" Click="MoveClick" Padding="9,4"/>
+       <Button x:Name="Down" Content="↓ 下移" Click="MoveClick" Padding="9,4" Margin="6,0,0,0"/>
+      </StackPanel>
+      <TextBlock x:Name="Count" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="12"/>
+     </DockPanel>
+     <Grid>
+      <ListBox x:Name="Records" BorderThickness="0" Background="Transparent" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+        AutomationProperties.Name="记录列表" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="Selected">
+       <ListBox.ItemTemplate>
+        <DataTemplate>
+         <DockPanel>
+          <Grid DockPanel.Dock="Left" Width="12" Margin="0,-13,12,-13" IsHitTestVisible="False">
+           <Border HorizontalAlignment="Center" Width="1" Background="{DynamicResource Line}"/>
+           <Ellipse Fill="{DynamicResource Surface}" Stroke="{DynamicResource Accent}" StrokeThickness="2" Height="9" Width="9" VerticalAlignment="Top" Margin="0,16,0,0"/>
+          </Grid>
+          <StackPanel>
+          <TextBlock Text="{Binding Label}" Foreground="{DynamicResource Accent}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Text="{Binding Fields.Title}" FontSize="15" FontWeight="SemiBold" Margin="0,5,0,5" TextTrimming="CharacterEllipsis" ToolTip="{Binding Fields.Title}"/>
+          <TextBlock Text="{Binding Reference}" Foreground="{DynamicResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+         </DockPanel>
+        </DataTemplate>
+       </ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock x:Name="EmptyList" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+        TextAlignment="Center" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
+     </Grid>
+    </DockPanel>
+   </Border>
+   <DockPanel Grid.Column="1" Margin="24,16,24,18">
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+     <Button x:Name="Remove" DockPanel.Dock="Left" Content="删除" Style="{StaticResource Ghost}" Click="DeleteClick"/>
+     <Button x:Name="SaveItem" DockPanel.Dock="Right" Content="保存事件" Style="{StaticResource Primary}" Click="SaveClick" ToolTip="Ctrl+S"/>
+     <Button x:Name="Discard" DockPanel.Dock="Right" Content="放弃修改" Margin="0,0,8,0" Click="CancelClick"/>
+     <Button x:Name="Done" DockPanel.Dock="Right" Content="关闭" Margin="0,0,8,0" IsCancel="True" Click="CloseClick"/>
+     <TextBlock/>
+    </DockPanel>
+    <TextBlock x:Name="Notice" DockPanel.Dock="Bottom" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" FontSize="12" Margin="0,8,0,0"/>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <StackPanel x:Name="Fields" Margin="0,0,4,0">
+      <TextBlock x:Name="TitleCaption" Margin="0,0,0,5"/>
+      <TextBox x:Name="TitleBox" AutomationProperties.Name="名称" TextChanged="Edited"/>
+      <Grid Margin="0,12,0,0">
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <StackPanel>
+        <TextBlock x:Name="GroupCaption" Margin="0,0,0,5" TextTrimming="CharacterEllipsis"/>
+        <TextBox x:Name="GroupBox" AutomationProperties.Name="时间或分类" TextChanged="Edited"/>
+       </StackPanel>
+       <StackPanel Grid.Column="2">
+        <TextBlock Text="标签" Margin="0,0,0,5"/>
+        <TextBox x:Name="TagsBox" AutomationProperties.Name="标签" TextChanged="Edited"/>
+       </StackPanel>
+      </Grid>
+      <TextBlock x:Name="SourceCaption" Margin="0,12,0,5"/>
+      <DockPanel>
+       <Button DockPanel.Dock="Right" x:Name="GoSource" Content="前往" Click="JumpClick" Margin="8,0,0,0"/>
+       <ComboBox x:Name="SourceChapter" AutomationProperties.Name="关联章节" SelectionChanged="Edited"/>
+      </DockPanel>
+      <StackPanel x:Name="Payoff">
+       <TextBlock Text="预计回收章节" Margin="0,12,0,5"/>
+       <DockPanel>
+        <Button DockPanel.Dock="Right" x:Name="GoDue" Content="前往" Click="JumpClick" Margin="8,0,0,0"/>
+        <ComboBox x:Name="DueChapter" AutomationProperties.Name="预计回收章节" SelectionChanged="Edited"/>
+       </DockPanel>
+       <CheckBox x:Name="Resolved" Content="已回收" Margin="0,12,0,4" Checked="ResolvedChanged" Unchecked="ResolvedChanged"/>
+       <DockPanel x:Name="PaidPanel">
+        <Button DockPanel.Dock="Right" x:Name="GoPaid" Content="前往" Click="JumpClick" Margin="8,0,0,0"/>
+        <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,10,0" Text="实际回收章节"/>
+        <ComboBox x:Name="PaidChapter" AutomationProperties.Name="实际回收章节" SelectionChanged="Edited"/>
+       </DockPanel>
+      </StackPanel>
+      <TextBlock x:Name="DetailsCaption" Margin="0,12,0,5"/>
+      <TextBox x:Name="Details" AutomationProperties.Name="详情" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+        Height="140" TextChanged="Edited" VerticalScrollBarVisibility="Auto"/>
+     </StackPanel>
+    </ScrollViewer>
+   </DockPanel>
+  </Grid>
+ </Grid>
+</Window>

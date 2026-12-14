@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -77,35 +76,12 @@ internal sealed class NativeSqlite : IDisposable
         return result;
     }
 
-    internal void BackupTo(NativeSqlite destination)
-    {
-        var main = "main\0"u8.ToArray();
-        var backup = Native.BackupInit(destination.handle, main, handle, main);
-        if (backup == IntPtr.Zero) { destination.Check(Native.ErrorCode(destination.handle)); throw new IOException("无法创建小说快照。"); }
-        var finished = false;
-        try
-        {
-            var timer = Stopwatch.StartNew();
-            while (true)
-            {
-                var result = Native.BackupStep(backup, 256);
-                if (result == Done) break;
-                if (result == Ok) continue;
-                if ((result == 5 || result == 6) && timer.ElapsedMilliseconds < 3000) { Thread.Sleep(25); continue; }
-                destination.Check(result);
-            }
-            var finalResult = Native.BackupFinish(backup);
-            finished = true;
-            destination.Check(finalResult);
-        }
-        finally { if (!finished) Native.BackupFinish(backup); GC.KeepAlive(this); GC.KeepAlive(destination); }
-    }
-
     private void Check(int result)
     {
         if (result == Ok) return;
         var detail = handle.IsInvalid ? "无法打开数据库" : Marshal.PtrToStringUTF8(Native.ErrorMessage(handle));
         var message = $"小说容器访问失败（SQLite {result}）：{detail}";
+        if ((result & 255) == 14) message += "。请检查目录是否可访问，或改用较短的本地路径。";
         if ((result & 255) == 8 && !handle.IsInvalid && Native.ExtendedErrorCode(handle) == 776)
             throw new RecoveryRequiredException(message); // SQLITE_READONLY_ROLLBACK
         if ((result & 255) is 1 or 11 or 17 or 18 or 26) throw new InvalidDataException(message);
@@ -193,7 +169,6 @@ internal sealed class NativeSqlite : IDisposable
         [DllImport(Library, EntryPoint = "sqlite3_busy_timeout", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int BusyTimeout(DatabaseHandle db, int milliseconds);
         [DllImport(Library, EntryPoint = "sqlite3_limit", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int Limit(DatabaseHandle db, int category, int value);
         [DllImport(Library, EntryPoint = "sqlite3_errmsg", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern IntPtr ErrorMessage(DatabaseHandle db);
-        [DllImport(Library, EntryPoint = "sqlite3_errcode", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int ErrorCode(DatabaseHandle db);
         [DllImport(Library, EntryPoint = "sqlite3_extended_errcode", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int ExtendedErrorCode(DatabaseHandle db);
         [DllImport(Library, EntryPoint = "sqlite3_prepare_v2", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int Prepare(DatabaseHandle db, byte[] sql, int length, out IntPtr statement, IntPtr tail);
         [DllImport(Library, EntryPoint = "sqlite3_step", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int Step(StatementHandle statement);
@@ -206,8 +181,5 @@ internal sealed class NativeSqlite : IDisposable
         [DllImport(Library, EntryPoint = "sqlite3_column_blob", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern IntPtr ColumnBlob(StatementHandle statement, int column);
         [DllImport(Library, EntryPoint = "sqlite3_column_text", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern IntPtr ColumnText(StatementHandle statement, int column);
         [DllImport(Library, EntryPoint = "sqlite3_column_int64", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern long ColumnInt64(StatementHandle statement, int column);
-        [DllImport(Library, EntryPoint = "sqlite3_backup_init", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern IntPtr BackupInit(DatabaseHandle destination, byte[] destinationName, DatabaseHandle source, byte[] sourceName);
-        [DllImport(Library, EntryPoint = "sqlite3_backup_step", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int BackupStep(IntPtr backup, int pages);
-        [DllImport(Library, EntryPoint = "sqlite3_backup_finish", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int BackupFinish(IntPtr backup);
     }
 }

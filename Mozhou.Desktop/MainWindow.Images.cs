@@ -11,6 +11,8 @@ public partial class MainWindow
 
     private void WireReferenceImages()
     {
+        EditorPaper.SizeChanged += FitEditorMetadata;
+        ReferenceImages.SizeChanged += FitEditorMetadata;
         ReferenceImages.AddRequested += ChooseReferenceImages;
         ReferenceImages.PreviewRequested += PreviewReferenceImage;
         ReferenceImages.EditLookRequested += EditImageLook;
@@ -19,6 +21,15 @@ public partial class MainWindow
             try { RemoveReferenceImage(image); }
             catch (Exception error) { ShowError("移除参考图失败", error); }
         };
+    }
+
+    private void FitEditorMetadata(object sender, SizeChangedEventArgs e)
+    {
+        // Let the metadata scroll before the gallery can crowd out the manuscript.
+        const double minimumTextHeight = 100;
+        var available = EditorPaper.ActualHeight - minimumTextHeight
+            - ReferenceImages.ActualHeight - ReferenceImages.Margin.Top;
+        EditorMetadata.MaxHeight = Math.Clamp(available, 0, 280);
     }
 
     private void RefreshReferenceImages() =>
@@ -54,23 +65,16 @@ public partial class MainWindow
     private bool AddReferenceImages(string[] paths)
     {
         if (_store == null || _selected == null || paths.Length == 0 || !Flush()) return false;
-        // Validate the entire selection before changing any entry associations.
-        foreach (var path in paths) LocalImageLoader.Validate(path);
-        var storage = _store.Images;
-        var imported = new List<EntryImage>();
-        var look = ReferenceImages.GetImportLook();
-        foreach (var path in paths)
+        var imported = _store.Images.ImportBatch(paths, LocalImageLoader.Validate);
+        if (_selected.Kind == "character")
         {
-            var image = storage.Import(path);
-            // Validate the copied bytes too: the external source may have changed during import.
-            LocalImageLoader.Validate(storage.ResolvePath(image));
-            if (_selected.Kind == "character")
+            var look = ReferenceImages.GetImportLook();
+            foreach (var image in imported)
             {
                 image.LookName = look.LookName;
                 image.Hairstyle = look.Hairstyle;
                 image.Outfit = look.Outfit;
             }
-            imported.Add(image);
         }
         _selected.Images.AddRange(imported);
         _selected.UpdatedAt = DateTimeOffset.Now;

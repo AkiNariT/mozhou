@@ -37,6 +37,7 @@ foreach(var scenario in new[]{"stream","apiKey","rpcError","earlyExit","cancel",
                 var task=client.GenerateAsync("test","fixture-model",_=>cancel.Cancel(),cancel.Token);
                 try { await task; throw new Exception("expected cancellation"); } catch(OperationCanceledException) {}
                 Check(File.Exists(Path.Combine(folder,"interrupted")),"turn/interrupt must reach child");
+                Check(client.IsConnected,"normal cancellation must preserve the running client");
             }
             else if(scenario=="dispose")
             {
@@ -51,6 +52,7 @@ foreach(var scenario in new[]{"stream","apiKey","rpcError","earlyExit","cancel",
             {
                 using var cancel=new CancellationTokenSource(300);
                 try { await client.GenerateAsync("test",null,null,cancel.Token); throw new Exception("expected cancellation"); } catch(OperationCanceledException) {}
+                Check(!client.IsConnected,"cancellation without a turn ID must invalidate the client");
                 await Throws(()=>client.GenerateAsync("again",null,null,timeout.Token),"退出");
             }
             else

@@ -16,9 +16,55 @@ public sealed class ProjectImageStore(string folder)
 
     internal ProjectImageStore(string folder, string documentPath) : this(folder) => _documentPath = documentPath;
 
-    public EntryImage Import(string sourcePath)
+    public EntryImage Import(string sourcePath) => ImportBatch([sourcePath])[0];
+
+    private sealed record StagedImage(EntryImage Image, string TempPath, string FinalPath, byte[]? Bytes);
+
+    // A decoder can reject the actual copied bytes. Publish no managed names or pending
+    // document imports until every item in the batch has passed that check.
+    public IReadOnlyList<EntryImage> ImportBatch(IReadOnlyList<string> paths, Action<string>? validateCopy = null)
     {
-        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(paths);
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            var staged = new List<StagedImage>(paths.Count);
+            int published = 0;
+            try
+            {
+                foreach (var path in paths)
+                {
+                    var item = StageImage(path);
+                    staged.Add(item);
+                    validateCopy?.Invoke(item.TempPath);
+                }
+                foreach (var item in staged)
+                {
+                    File.Move(item.TempPath, item.FinalPath, false);
+                    published++;
+                    if (item.Bytes == null) continue;
+                    _pending.Add(ImagePrefix + item.Image.FileName, item.Bytes);
+                    _materialized.Add(item.Image.FileName);
+                }
+                return staged.Select(item => item.Image).ToArray();
+            }
+            catch
+            {
+                // Unrelated pending imports may still be needed for a rescue copy.
+                foreach (var item in staged.Take(published))
+                {
+                    _pending.Remove(ImagePrefix + item.Image.FileName);
+                    _materialized.Remove(item.Image.FileName);
+                }
+                for (int i = 0; i < staged.Count; i++)
+                    File.Delete(i < published ? staged[i].FinalPath : staged[i].TempPath);
+                throw;
+            }
+        }
+    }
+
+    private StagedImage StageImage(string sourcePath)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         var source = Path.GetFullPath(sourcePath);
         var extension = Path.GetExtension(source).ToLowerInvariant();
@@ -30,24 +76,13 @@ public sealed class ProjectImageStore(string folder)
         if (!HasSignature(extension, header[..read])) throw new InvalidDataException("图片内容与文件格式不符，未导入。");
         input.Position = 0;
         var image = new EntryImage { FileName = Guid.NewGuid().ToString("N") + extension, Title = Path.GetFileNameWithoutExtension(source) };
-        if (_documentPath == null)
-        {
-            EnsureSafeDirectories(true);
-            CopyNewFile(input, Path.Combine(ImagesFolder, image.FileName));
-        }
-        else
-        {
-            using var memory = new MemoryStream(checked((int)input.Length)); input.CopyTo(memory);
-            var bytes = memory.ToArray();
-            lock (_gate)
-            {
-                ThrowIfDisposed(); EnsureSafeDirectories(true);
-                using var content = new MemoryStream(bytes, false);
-                CopyNewFile(content, Path.Combine(ImagesFolder, image.FileName));
-                _pending.Add(ImagePrefix + image.FileName, bytes); _materialized.Add(image.FileName);
-            }
-        }
-        return image;
+        EnsureSafeDirectories(true);
+        var destination = Path.Combine(ImagesFolder, image.FileName);
+        if (_documentPath == null) return new(image, WriteTemporary(input, destination), destination, null);
+        var bytes = new byte[checked((int)input.Length)];
+        input.ReadExactly(bytes);
+        using var content = new MemoryStream(bytes, false);
+        return new(image, WriteTemporary(content, destination), destination, bytes);
     }
 
     public string ResolvePath(EntryImage image)
@@ -162,8 +197,14 @@ public sealed class ProjectImageStore(string folder)
             var logical = ImagePrefix + image.FileName;
             if (!_pending.TryGetValue(logical, out var bytes))
             {
-                var storedName = DocumentImageNames(false).FirstOrDefault(name => string.Equals(name, logical, StringComparison.OrdinalIgnoreCase));
-                bytes = storedName == null ? null : new SingleFileDocument(_documentPath!).ReadFile(storedName);
+                var document = new SingleFileDocument(_documentPath!);
+                bytes = document.ReadFile(logical);
+                if (bytes == null)
+                {
+                    // Legacy folders on Windows may use a different case for the extension.
+                    var storedName = document.ListFiles(ImagePrefix).FirstOrDefault(name => string.Equals(name, logical, StringComparison.OrdinalIgnoreCase));
+                    if (storedName != null) bytes = document.ReadFile(storedName);
+                }
             }
             if (bytes == null) throw new FileNotFoundException("小说文档缺少参考图片：" + image.FileName);
             if (bytes.LongLength > MaximumImportBytes) throw new InvalidDataException("小说文档中的参考图片超过 25 MiB。");
@@ -263,17 +304,22 @@ public sealed class ProjectImageStore(string folder)
         if ((attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("图片存储路径不能是符号链接或目录联接：" + path);
     }
 
-    private static void CopyNewFile(Stream input, string destination)
+    private static string WriteTemporary(Stream input, string destination)
     {
-        var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, Guid.NewGuid().ToString("N") + ".tmp");
+        var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough);
         try
         {
-            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            {
-                input.CopyTo(output, 64 * 1024); output.Flush(true);
-            }
-            File.Move(temporary, destination, false);
+            using (output) { input.CopyTo(output, 64 * 1024); output.Flush(true); }
+            return temporary;
         }
+        catch { File.Delete(temporary); throw; }
+    }
+
+    private static void CopyNewFile(Stream input, string destination)
+    {
+        var temporary = WriteTemporary(input, destination);
+        try { File.Move(temporary, destination, false); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 }

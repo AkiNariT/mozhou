@@ -1,0 +1,59 @@
+<Window x:Class="Mozhou.Desktop.ProofreadWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Style="{StaticResource {x:Type Window}}" Title="敏感词与错别字检查" Width="790" Height="640"
+ MinWidth="670" MinHeight="540" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+ <Grid Margin="24,20">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+   <RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <StackPanel Margin="0,0,0,16">
+   <TextBlock Text="敏感词与错别字检查" FontFamily="{StaticResource DisplayFont}" FontSize="24"/>
+   <TextBlock Text="按本机词表逐字匹配章节正文。内置词条仅作提醒，无法代替人工校对或平台审核。" Foreground="{StaticResource Muted}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+  </StackPanel>
+  <DockPanel Grid.Row="1" LastChildFill="False">
+   <Button Content="编辑与导入词表…" DockPanel.Dock="Right" Click="EditRules"/>
+   <ComboBox x:Name="Scope" Width="145" SelectedIndex="0" AutomationProperties.Name="检查范围" Margin="0,0,12,0">
+    <ComboBoxItem Content="全部章节"/><ComboBoxItem x:Name="Current" Content="当前章节"/>
+   </ComboBox>
+   <ComboBox x:Name="Category" Width="145" SelectedIndex="0" AutomationProperties.Name="规则类型">
+    <ComboBoxItem Content="所有类型"/><ComboBoxItem Content="疑似错词"/><ComboBoxItem Content="敏感词"/>
+   </ComboBox>
+  </DockPanel>
+  <TextBlock x:Name="Summary" Grid.Row="2" Margin="0,10" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+  <ListBox Grid.Row="3" x:Name="Results" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}"
+           BorderThickness="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling"
+           SelectionChanged="SelectedRow" AutomationProperties.Name="检查结果">
+   <ListBox.ItemTemplate>
+    <DataTemplate>
+     <StackPanel>
+      <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Caption}"/>
+      <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}" Margin="0,5,0,0" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
+     </StackPanel>
+    </DataTemplate>
+   </ListBox.ItemTemplate>
+  </ListBox>
+  <Border Grid.Row="4" Background="{StaticResource Surface}" Padding="14,10" Margin="0,10,0,14">
+   <StackPanel>
+    <DockPanel>
+     <Button x:Name="Next" Content="下一处" DockPanel.Dock="Right" Click="Move" Style="{StaticResource Ghost}" Padding="8,4"/>
+     <Button x:Name="Prev" Content="上一处" DockPanel.Dock="Right" Click="Move" Style="{StaticResource Ghost}" Padding="8,4"/>
+     <TextBlock x:Name="Position" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+    </DockPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="86" Margin="0,5,0,12">
+     <TextBlock x:Name="Excerpt" TextWrapping="Wrap" LineHeight="22"/>
+    </ScrollViewer>
+    <DockPanel>
+     <TextBlock Text="改为" VerticalAlignment="Center" Margin="0,0,12,0"/>
+     <Button x:Name="Fix" DockPanel.Dock="Right" Content="修改这一处…" Style="{StaticResource Primary}" Click="FixClick" Margin="12,0,0,0"/>
+     <TextBox x:Name="Replacement" MaxLength="128" AutomationProperties.Name="替换为"/>
+    </DockPanel>
+   </StackPanel>
+  </Border>
+  <DockPanel Grid.Row="5" LastChildFill="False">
+   <Button x:Name="Ignore" Content="忽略本章此词" Click="IgnoreClick" ToolTip="本次检查中隐藏当前章节的此词，不修改书稿"/>
+   <Button Content="关闭" IsCancel="True" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Margin="10,0,0,0"/>
+   <Button x:Name="Jump" DockPanel.Dock="Right" Content="定位原文" Click="JumpClick"/>
+  </DockPanel>
+ </Grid>
+</Window>

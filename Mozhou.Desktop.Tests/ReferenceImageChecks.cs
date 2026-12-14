@@ -1,6 +1,8 @@
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -16,6 +18,8 @@ internal static class ReferenceImageChecks
         var first = Path.Combine(root, "portrait.png");
         var second = Path.Combine(root, "scene.png");
         WriteImage(first, 120, 80); WriteImage(second, 80, 120);
+        CheckFailedBatch(root, first, check);
+        CheckCharacterGallery(root, first, check);
         var folder = Path.Combine(root, "novel");
         var store = new ProjectStore(folder);
         store.Save(new NovelProject { Title = "Image checks", Entries = [new NovelEntry { Kind = "character", Title = "Person" }, new NovelEntry { Kind = "world", Title = "Place" }] });
@@ -91,6 +95,95 @@ internal static class ReferenceImageChecks
             typeof(MainWindow).GetField("_dirty", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, false);
             window.Close();
         }
+    }
+
+    private static void CheckFailedBatch(string root, string source, Action<bool, string> check)
+    {
+        var wrongType = Path.Combine(root, "wrong.jpg");
+        File.Copy(source, wrongType); // Decodable PNG with a mismatched file extension.
+        foreach (var name in new[] { "batch.mozhou", "batch-folder" })
+        {
+            var location = Path.Combine(root, name);
+            using (var seed = new ProjectStore(location))
+                seed.Save(new NovelProject { Entries = [new NovelEntry()] });
+            var window = new MainWindow(null);
+            try
+            {
+                Invoke(window, "OpenFolder", location);
+                var store = (ProjectStore)Field(window, "_store")!;
+                var entry = (NovelEntry)Field(window, "_selected")!;
+                // A failed batch must not remove imports owned by an earlier operation.
+                var keep = store.Images.Import(source);
+                entry.Images.Add(keep);
+                var rejected = false;
+                try { Invoke(window, "AddReferenceImages", (object)new[] { source, wrongType }); }
+                catch (TargetInvocationException error) when (error.InnerException is InvalidDataException) { rejected = true; }
+                check(rejected && entry.Images.Count == 1 && entry.Images[0] == keep, name + " rejects the entire mismatched batch");
+                var files = Directory.GetFiles(Path.Combine(store.Folder, "assets", "images"));
+                check(files.Length == 1 && Path.GetFileName(files[0]) == keep.FileName, name + " removes only failed batch files from disk");
+                ((TextBox)window.FindName("ContentBox")).Text = "new text";
+                check((bool)Invoke(window, "Flush")!, name + " saves after an import failure");
+                if (store.IsDocument)
+                    check(new SingleFileDocument(location).ListFiles("assets/images/").SequenceEqual(new[] { "assets/images/" + keep.FileName }),
+                        "a subsequent text save does not embed rejected images in the document");
+                var zip = Path.Combine(root, name + ".zip");
+                store.CreateBackup(zip);
+                using var archive = ZipFile.OpenRead(zip);
+                check(archive.Entries.Where(e => e.FullName.StartsWith("assets/images/")).Select(e => e.Name).SequenceEqual(new[] { keep.FileName }),
+                    name + " backup contains only the original image");
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    private static void CheckCharacterGallery(string root, string source, Action<bool, string> check)
+    {
+        var location = Path.Combine(root, "gallery.mozhou");
+        using (var seed = new ProjectStore(location))
+        {
+            var person = new NovelEntry { Kind = "character", Title = "Alpha", Content = "Sample" };
+            for (int i = 0; i < 10; i++) person.Images.Add(seed.Images.Import(source));
+            seed.Save(new NovelProject { Entries = [new NovelEntry(), person] });
+        }
+        var window = new MainWindow(null);
+        try
+        {
+            Invoke(window, "OpenFolder", location);
+            var store = (ProjectStore)Field(window, "_store")!;
+            void Navigate(string section) => ((Panel)window.FindName("NavStack")).Children.OfType<Button>()
+                .Single(button => Equals(button.Tag, section)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Navigate("graph");
+            check(!Directory.Exists(store.Folder), "the hidden graph editor does not extract pictures");
+            Navigate("character");
+            var grid = (Grid)window.Content;
+            var editor = (TextBox)window.FindName("ContentBox");
+            var gallery = (ReferenceImagesView)window.FindName("ReferenceImages");
+            ((Expander)window.FindName("MetadataExpander")).IsExpanded = true;
+            ((Expander)gallery.FindName("ImagesExpander")).IsExpanded = true;
+            foreach (var height in new[] { 720, 768, 920 })
+            {
+                var size = new Size(1180, height);
+                grid.Measure(size); grid.Arrange(new Rect(size)); grid.UpdateLayout();
+                check(editor.ActualHeight >= 93 && gallery.ActualHeight > 30 &&
+                    gallery.TranslatePoint(new Point(0, gallery.ActualHeight), grid).Y <= height,
+                    $"character text and expanded gallery both fit at 1180x{height}");
+            }
+            var cache = Path.Combine(store.Folder, "assets", "images");
+            // The detached test window never raises IsVisibleChanged. Exercise the
+            // actual thumbnail loader with the viewport measured by WPF.
+            var strip = (ScrollViewer)gallery.FindName("ImageStrip");
+            var cards = ((ItemsControl)gallery.FindName("ImageList")).Items;
+            bool HasPixels(int index) => cards[index].GetType().GetProperty("Thumbnail")!.GetValue(cards[index]) is BitmapSource;
+            Invoke(gallery, "LoadThumbnails");
+            check(HasPixels(0) && !HasPixels(9) && Directory.GetFiles(cache).Length < 10,
+                "the gallery decodes visible pictures and defers offscreen images");
+            strip.ScrollToRightEnd(); grid.UpdateLayout();
+            Invoke(gallery, "LoadThumbnails");
+            check(!HasPixels(0) && HasPixels(9), "scrolling loads newly visible images and releases old thumbnails");
+            ((Expander)gallery.FindName("ImagesExpander")).IsExpanded = false;
+            check(!HasPixels(9), "collapsing the gallery releases the last visible thumbnail");
+        }
+        finally { window.Close(); }
     }
 
     private static int GalleryCount(MainWindow window)

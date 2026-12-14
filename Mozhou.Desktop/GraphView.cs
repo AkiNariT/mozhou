@@ -65,8 +65,8 @@ public sealed class GraphView : UserControl
         if (_people.Count == 0)
         {
             var empty = new StackPanel { Width = 440 };
-            empty.Children.Add(new TextBlock { Text = "故事中的人物，将在这里相遇。", FontSize = 20, FontWeight = FontWeights.Medium, Foreground = Brush("#2C2824"), TextAlignment = TextAlignment.Center });
-            empty.Children.Add(new TextBlock { Text = "点击左侧 ＋ 新建人物，再用“建立关系”连接他们。", FontSize = 12, Foreground = Brush("#716A61"), Margin = new Thickness(0, 16, 0, 0), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center });
+            empty.Children.Add(new TextBlock { Text = "故事中的人物，将在这里相遇。", FontSize = 20, FontWeight = FontWeights.Medium, Foreground = PaletteBrush("Ink", "#2C2824"), TextAlignment = TextAlignment.Center });
+            empty.Children.Add(new TextBlock { Text = "点击左侧 ＋ 新建人物，再用“建立关系”连接他们。", FontSize = 12, Foreground = PaletteBrush("Muted", "#716A61"), Margin = new Thickness(0, 16, 0, 0), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center });
             Canvas.SetLeft(empty, 95); Canvas.SetTop(empty, 190); _canvas.Children.Add(empty);
         }
         for (int i = 0; i < _people.Count; i++)
@@ -86,16 +86,16 @@ public sealed class GraphView : UserControl
         var card = new Border
         {
             Width = CardWidth, Height = CardHeight,
-            Background = Brush(focused ? "#EDE2D6" : "#FFFCF6"),
-            BorderBrush = Brush(focused ? "#9A4A3B" : "#DCD5C8"),
+            Background = focused ? PaletteBrush("Selection", "#EDE2D6") : PaletteBrush("Paper", "#FFFCF6"),
+            BorderBrush = focused ? PaletteBrush("Accent", "#9A4A3B") : PaletteBrush("Line", "#DCD5C8"),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(2),
             Padding = new Thickness(16, 12, 16, 10), Cursor = Cursors.Hand,
             ToolTip = $"{entry.Title}\n{entry.Summary}\n拖动调整位置 · 双击打开人物档案"
         };
         AutomationProperties.SetName(card, "人物：" + entry.Title);
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = entry.Title, Foreground = Brush("#2C2824"), FontFamily = new FontFamily("SimSun"), FontSize = 18, FontWeight = FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 8) });
-        stack.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(entry.Group) ? "人物档案" : entry.Group, Foreground = Brush("#716A61"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
+        stack.Children.Add(new TextBlock { Text = entry.Title, Foreground = PaletteBrush("Ink", "#2C2824"), FontFamily = new FontFamily("SimSun"), FontSize = 18, FontWeight = FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 8) });
+        stack.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(entry.Group) ? "人物档案" : entry.Group, Foreground = PaletteBrush("Muted", "#716A61"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
         card.Child = stack;
         card.MouseLeftButtonDown += (_, e) =>
         {
@@ -167,10 +167,10 @@ public sealed class GraphView : UserControl
                 _edges.Children.Add(new Polygon { Points = new PointCollection { end, end - tangent * 11 + side * 4.5, end - tangent * 11 - side * 4.5 }, Fill = color, IsHitTestVisible = false });
                 var label = new Border
                 {
-                    Background = Brush("#FFFCF6"), BorderBrush = Brush("#DCD5C8"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(1),
+                    Background = PaletteBrush("Paper", "#FFFCF6"), BorderBrush = PaletteBrush("Line", "#DCD5C8"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(1),
                     Padding = new Thickness(8, 4, 8, 4), MaxWidth = 160, Cursor = Cursors.Hand,
                     ToolTip = string.IsNullOrWhiteSpace(relation.Note) ? $"{relation.Label} · 点击编辑关系" : relation.Label + "\n" + relation.Note,
-                    Child = new TextBlock { Text = relation.Label, FontSize = 11, Foreground = Brush("#716A61"), TextTrimming = TextTrimming.CharacterEllipsis }
+                    Child = new TextBlock { Text = relation.Label, FontSize = 11, Foreground = PaletteBrush("Muted", "#716A61"), TextTrimming = TextTrimming.CharacterEllipsis }
                 };
                 AutomationProperties.SetName(label, "关系：" + relation.Label);
                 label.Measure(new Size(160, double.PositiveInfinity));
@@ -256,6 +256,7 @@ public sealed class GraphView : UserControl
         double scale = Math.Min(CardWidth / 2 / Math.Max(.001, Math.Abs(toward.X)), CardHeight / 2 / Math.Max(.001, Math.Abs(toward.Y)));
         return center + toward * scale;
     }
+    private Brush PaletteBrush(string key, string fallback) => TryFindResource(key) as Brush ?? Brush(fallback);
     private static SolidColorBrush Brush(string color) => new((Color)ColorConverter.ConvertFromString(color));
     private static Brush SafeBrush(string? color, string fallback)
     {

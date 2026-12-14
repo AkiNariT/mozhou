@@ -5,11 +5,15 @@ using Microsoft.Win32;
 using Mozhou.Core;
 
 namespace Mozhou.Desktop;
-public sealed class UserSettings
+public sealed partial class UserSettings
 {
     public string? LastProjectPath { get; set; }
     public string? CodexPath { get; set; }
     public string? Model { get; set; }
+    public bool DarkMode { get; set; }
+    public string? EditorFont { get; set; }
+    public int EditorFontSize { get; set; } = 18;
+    public double EditorLineSpacing { get; set; } = 1.7;
 }
 public static class SettingsStore
 {

@@ -18,7 +18,8 @@ internal static class BookshelfNavigationChecks
         var settingsPath = Path.Combine(AppContext.BaseDirectory, "mozhou-settings.json");
         var indexPath = Path.Combine(AppContext.BaseDirectory, "bookshelf.json");
         var originalSettings = ReadIfExists(settingsPath);
-        var originalIndex = ReadIfExists(indexPath);
+        byte[]? originalIndex;
+        using (LockIndex()) originalIndex = ReadIfExists(indexPath);
         var windows = new List<MainWindow>();
 
         MainWindow NewWindow()
@@ -53,7 +54,7 @@ internal static class BookshelfNavigationChecks
 
             // A previous version may store the project filename rather than its directory.
             SettingsStore.Write(new UserSettings { LastProjectPath = firstStore.FilePath });
-            File.Delete(indexPath);
+            using (LockIndex()) File.Delete(indexPath);
             var window = NewWindow();
             Invoke(window, "InitializeProject", (object?)null);
             check(Field(window, "_store") == null, "default startup waits for book selection instead of reopening legacy book");
@@ -172,7 +173,7 @@ internal static class BookshelfNavigationChecks
                 Entries = [new NovelEntry { Kind = "chapter", Content = "LIBRARY manuscript preserved during migration" }]
             });
             SettingsStore.Write(new UserSettings { LastProjectPath = "bad\0legacy-path" });
-            File.Delete(indexPath);
+            using (LockIndex()) File.Delete(indexPath);
             var migrationWindow = NewWindow();
             Invoke(migrationWindow, "InitializeProject", (object?)null);
             CheckView(migrationWindow, shelf: true, check);
@@ -183,13 +184,14 @@ internal static class BookshelfNavigationChecks
         {
             foreach (var window in windows)
             {
+                Invoke(window, "StopShelfRefresh");
                 ((DispatcherTimer)Field(window, "_saveTimer")!).Stop();
                 SetField(window, "_dirty", false);
                 SetField(window, "_generating", false);
                 SetField(window, "_connecting", false);
             }
             RestoreFile(settingsPath, originalSettings);
-            RestoreFile(indexPath, originalIndex);
+            using (LockIndex()) RestoreFile(indexPath, originalIndex);
             if (Directory.Exists(libraryFolder))
             {
                 File.Delete(Path.Combine(libraryFolder, "project.mozhou.json"));
@@ -207,6 +209,7 @@ internal static class BookshelfNavigationChecks
 
     private static bool IndexContainsPath(string path, string expected)
     {
+        using var gate = LockIndex();
         if (!File.Exists(path)) return false;
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         return Contains(document.RootElement);
@@ -219,6 +222,8 @@ internal static class BookshelfNavigationChecks
         };
     }
 
+    // Test setup/cleanup also edits the index. Serialize it with any in-flight background read.
+    private static IDisposable LockIndex() => (IDisposable)Invoke(new BookshelfStore(AppContext.BaseDirectory), "AcquireIndexLock")!;
     private static byte[]? ReadIfExists(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
     private static void RestoreFile(string path, byte[]? contents) { if (contents == null) File.Delete(path); else File.WriteAllBytes(path, contents); }
     private static string? CurrentFolder(MainWindow window) => (Field(window, "_store") as ProjectStore)?.Folder;

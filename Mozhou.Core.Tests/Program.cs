@@ -238,6 +238,10 @@ var tests = new (string Name, Action<string> Test)[]
     })
 };
 tests = tests.Concat(StatisticsChecks.Cases).ToArray();
+tests = tests.Concat(WritingChecks.Cases).ToArray();
+tests = tests.Concat(StoryChecks.Cases).ToArray();
+tests = tests.Concat(ChapterReviewChecks.Cases).ToArray();
+tests = tests.Concat(ExchangeChecks.Cases).Concat(TextToolsChecks.Cases).ToArray();
 tests = tests.Concat(ImageChecks.Cases).Concat(SingleFileDocumentChecks.Cases).Concat(DocumentProjectChecks.Cases).ToArray();
 if (args.Contains("--reparse", StringComparer.Ordinal)) tests = tests.Concat(ImageChecks.ReparseCases).ToArray();
 var failures = 0;

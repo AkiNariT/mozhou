@@ -11,4 +11,7 @@ public sealed class ShelfBook
     public DateTimeOffset LastOpenedAt { get; set; }
     public string? Problem { get; set; }
     public bool IsAvailable { get; set; }
+    // Absent on older indexes and on unverified, in-memory snapshots.
+    public long? SourceBytes { get; set; }
+    public long? SourceWriteTicks { get; set; }
 }

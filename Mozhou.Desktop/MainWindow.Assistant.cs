@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,6 +14,8 @@ public sealed class ChatRecord
     public string Role { get; set; } = "user";
     public string Text { get; set; } = "";
     public string? EntryId { get; set; }
+    public string? ServiceId { get; set; }
+    public string? ServiceName { get; set; }
     public bool Complete { get; set; } = true;
     public DateTimeOffset At { get; set; } = DateTimeOffset.Now;
 }
@@ -29,6 +30,7 @@ public partial class MainWindow
     private async void ConnectClick(object sender, RoutedEventArgs e)
     {
         if (_generating || _connecting) return;
+        if (_api != null) { ApiSettingsClick(sender, e); return; }
         _connecting = true; ConnectButton.IsEnabled = false; SendButton.IsEnabled = false;
         ConnectionStatus.Text = "● 正在连接…"; AiStatus.Text = "正在读取账号";
         try
@@ -76,36 +78,42 @@ public partial class MainWindow
     private void PromptKeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; SendClick(sender, e); } }
     private string BuildRequest(string instruction)
     {
-        var prompt = ProjectContent.BuildPrompt(_project, _selected, instruction, IncludeSettings.IsChecked == true);
-        var history = _chat.Where(x => x.Complete).TakeLast(6).ToList();
-        if (history.Count == 0) return prompt;
-        var context = new StringBuilder();
-        foreach (var message in history) context.AppendLine((message.Role == "user" ? "作者：" : "助手：") + message.Text);
-        var s = context.ToString();
-        if (s.Length > 12000) s = "（较早对话已截断）\n" + s[^12000..];
-        return prompt + "\n\n【最近对话，仅用于衔接，不替代本次写作要求】\n" + s + "\n【本次要求再次确认】\n" + instruction;
+        // In older chats the author row was marked complete before the reply arrived.
+        // Keep standalone successful replies (history rollover), but never replay an unpaired request.
+        // Legacy rows have a null service id and belong exclusively to Codex.
+        var scope = _api?.ServiceId;
+        var history = _chat.Where((row, index) => row.ServiceId == scope && row.Complete && (row.Role == "assistant" ||
+                index + 1 < _chat.Count && _chat[index + 1] is { Role: "assistant", Complete: true } next && next.ServiceId == scope))
+            .Select(row => (row.Role == "user", row.Text));
+        return ProjectContent.BuildPrompt(_project, _selected, instruction, IncludeSettings.IsChecked == true,
+            history, IncludeRecall.IsChecked == true);
     }
     private void ContextClick(object sender, RoutedEventArgs e)
     {
         if (_store == null) return;
-        Dialogs.Text(this, "本次将发送给 Codex 的上下文", BuildRequest(string.IsNullOrWhiteSpace(PromptBox.Text) ? "请根据当前资料协助创作。" : PromptBox.Text.Trim()));
+        Dialogs.Text(this, $"本次将发送给 {_api?.Profile.Name ?? "Codex"} 的上下文", BuildRequest(string.IsNullOrWhiteSpace(PromptBox.Text) ? "请根据当前资料协助创作。" : PromptBox.Text.Trim()));
     }
     private async void SendClick(object sender, RoutedEventArgs e)
     {
-        if (_generating || _connecting || _codex == null || _store == null || !SendButton.IsEnabled) return;
+        var api = _api;
+        if (_generating || _connecting || (_codex == null && api == null) || _store == null || !SendButton.IsEnabled ||
+            ModelPicker.SelectedItem is not CodexModel model) return;
         string instruction = PromptBox.Text.Trim(); if (instruction.Length == 0) { PromptBox.Focus(); return; }
         if (!Flush()) { AddNotice("当前内容尚未保存，请先处理底部提示，再发送请求。"); return; }
         string prompt = BuildRequest(instruction); string? targetId = _selected?.Id;
         string projectId = _project.Id;
-        var user = new ChatRecord { Role = "user", Text = instruction, EntryId = targetId };
+        if (api != null && !ConfirmApiRequest(api, model.Id, prompt)) return;
+        var user = new ChatRecord { Role = "user", Text = instruction, EntryId = targetId, Complete = false,
+            ServiceId = api?.ServiceId, ServiceName = api?.Profile.Name };
         _chat.Add(user); AddChatCard(user); PersistChat();
-        var answer = new ChatRecord { Role = "assistant", Text = "", EntryId = targetId, Complete = false };
+        var answer = new ChatRecord { Role = "assistant", Text = "", EntryId = targetId, Complete = false,
+            ServiceId = api?.ServiceId, ServiceName = api?.Profile.Name };
         var (answerBox, actions) = AddChatCard(answer);
         answerBox.Text = "正在组织思路…"; answerBox.Foreground = (Brush)FindResource("Muted");
         _generating = true; _generationCancellation = new CancellationTokenSource();
         SendButton.IsEnabled = false; ConnectButton.IsEnabled = false; ModelPicker.IsEnabled = false; CancelButton.Visibility = Visibility.Visible;
         AiStatus.Text = "生成中"; PromptBox.Clear();
-        _settings.Model = (ModelPicker.SelectedItem as CodexModel)?.Id; SavePreferences();
+        if (api == null) { _settings.Model = model.Id; SavePreferences(); }
         var hasStreamedText = false;
         using var streamed = new BufferedTextStream(batch =>
         {
@@ -128,9 +136,11 @@ public partial class MainWindow
         try
         {
             streamTimer.Start();
-            var result = await _codex.GenerateAsync(prompt, _settings.Model, streamed.Append, _generationCancellation.Token);
+            var result = api == null
+                ? await _codex!.GenerateAsync(prompt, model.Id, streamed.Append, _generationCancellation.Token)
+                : await api.Client.GenerateAsync(prompt, model.Id, streamed.Append, _generationCancellation.Token);
             CompleteStream();
-            answer.Text = result; answer.Complete = true; answerBox.Text = result; answerBox.Foreground = (Brush)FindResource("Ink");
+            answer.Text = result; user.Complete = answer.Complete = true; answerBox.Text = result; answerBox.Foreground = (Brush)FindResource("Ink");
             AddAdoptionButtons(actions, answer, projectId); AiStatus.Text = "生成完成";
         }
         catch (OperationCanceledException)
@@ -143,25 +153,38 @@ public partial class MainWindow
         {
             var partial = CompleteStream();
             answer.Text = "本次生成未完成：" + ex.Message + (partial.Length > 0 ? "\n\n已收到的部分内容：\n" + partial : "");
-            answerBox.Text = answer.Text; answerBox.Foreground = Brushes.IndianRed; AiStatus.Text = "生成未完成";
+            answerBox.Text = answer.Text; answerBox.Foreground = (Brush)FindResource("ErrorInk"); AiStatus.Text = "生成未完成";
         }
         finally
         {
             streamTimer.Stop(); streamTimer.Tick -= flushStream; streamed.Dispose();
-            _chat.Add(answer); PersistChat(); _generating = false; _generationCancellation.Dispose(); _generationCancellation = null;
-            SendButton.IsEnabled = true; ConnectButton.IsEnabled = true; ModelPicker.IsEnabled = true; CancelButton.Visibility = Visibility.Collapsed; ChatScroll.ScrollToEnd();
+            _chat.Add(answer); PersistChat();
+            CancelButton.Visibility = Visibility.Collapsed;
+            if (api != null || _codex?.IsConnected == true)
+            {
+                ModelPicker.IsEnabled = true;
+                SendButton.IsEnabled = ModelPicker.SelectedItem != null;
+            }
+            else
+            {
+                ConnectionStatus.Text = "● 已断开，请重新连接"; ConnectionStatus.ToolTip = null;
+                ConnectionStatus.Foreground = (Brush)FindResource("Muted");
+                await DisconnectCodexAsync();
+            }
+            _generating = false; _generationCancellation.Dispose(); _generationCancellation = null;
+            ConnectButton.IsEnabled = true; ChatScroll.ScrollToEnd();
             if (_closeRequested) { _closeRequested = false; Close(); }
         }
     }
     private void CancelClick(object sender, RoutedEventArgs e) { _generationCancellation?.Cancel(); AiStatus.Text = "正在停止…"; }
 
-    private (TextBox Text, StackPanel Actions) AddChatCard(ChatRecord record)
+    private (TextBox Text, WrapPanel Actions) AddChatCard(ChatRecord record)
     {
         bool user = record.Role == "user";
         var content = new StackPanel();
         content.Children.Add(new TextBlock
         {
-            Text = user ? "作者" : "CODEX", FontSize = 11, FontWeight = FontWeights.Medium,
+            Text = user ? "作者" : record.ServiceName ?? "CODEX", FontSize = 11, FontWeight = FontWeights.Medium,
             Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 0, 8)
         });
         var text = new TextBox
@@ -172,7 +195,7 @@ public partial class MainWindow
             FontSize = 13, VerticalContentAlignment = VerticalAlignment.Top
         };
         content.Children.Add(text);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal }; content.Children.Add(actions);
+        var actions = new WrapPanel(); content.Children.Add(actions);
         var card = new Border
         {
             Background = user ? (Brush)FindResource("Surface") : Brushes.Transparent,
@@ -183,8 +206,9 @@ public partial class MainWindow
         ChatMessages.Children.Add(card); ChatScroll.ScrollToEnd();
         return (text, actions);
     }
-    private void AddAdoptionButtons(StackPanel actions, ChatRecord answer, string projectId)
+    private void AddAdoptionButtons(WrapPanel actions, ChatRecord answer, string projectId)
     {
+        var service = answer.ServiceName ?? "Codex";
         actions.Margin = new Thickness(0, 10, 0, 0);
         Button Make(string label, RoutedEventHandler handler)
         {
@@ -202,16 +226,20 @@ public partial class MainWindow
                 if (_project.Id != projectId || !Flush()) return;
                 var target = _project.Entries.FirstOrDefault(x => x.Id == answer.EntryId);
                 if (target == null) { AddNotice("原条目已删除，请将回答另存为笔记。"); return; }
-                if (MessageBox.Show(this, $"把这段回答追加到「{target.Title}」末尾？", "采用 Codex 内容", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                if (MessageBox.Show(this, $"把这段回答追加到「{target.Title}」末尾？", $"采用 {service} 内容", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
                 target.Content = target.Content.TrimEnd() + "\n\n" + answer.Text; target.UpdatedAt = DateTimeOffset.Now;
                 MarkDirty(); Flush(); if (_selected?.Id == target.Id) SelectEntry(target);
             });
         Make("存为笔记", (_, _) =>
         {
             if (_project.Id != projectId || !Flush()) return;
-            var title = Dialogs.Input(this, "保存为灵感笔记", "笔记标题", "Codex 灵感 " + DateTime.Now.ToString("MM-dd HH:mm")); if (title == null) return;
-            var entry = ProjectContent.CreateEntry("note"); entry.Title = title; entry.Content = answer.Text; entry.Summary = "来自 Codex 的创作建议"; _project.Entries.Add(entry);
+            var title = Dialogs.Input(this, "保存为灵感笔记", "笔记标题", service + " 灵感 " + DateTime.Now.ToString("MM-dd HH:mm")); if (title == null) return;
+            var entry = ProjectContent.CreateEntry("note"); entry.Title = title; entry.Content = answer.Text; entry.Summary = $"来自 {service} 的创作建议"; _project.Entries.Add(entry);
             MarkDirty(); Flush(); _section = "note"; RefreshNavigation(); RefreshList(entry.Id);
+        });
+        Make("存为记忆", (_, _) =>
+        {
+            if (_project.Id == projectId) RememberText(answer.Text, $"来自 {service} 回答");
         });
     }
     private void AddNotice(string message)
@@ -224,13 +252,14 @@ public partial class MainWindow
             Child = new TextBlock
             {
                 Text = message, FontSize = 12, LineHeight = 20, TextWrapping = TextWrapping.Wrap,
-                Foreground = new SolidColorBrush(Color.FromRgb(128, 98, 65))
+                Foreground = (Brush)FindResource("NoticeInk")
             }
         });
         ChatScroll.ScrollToEnd();
     }
     private void ClearChatForProject()
     {
+        IncludeRecall.IsChecked = false;
         _chat.Clear(); _chatDamaged = false; _chatSaveFailed = false;
         while (ChatMessages.Children.Count > 1) ChatMessages.Children.RemoveAt(1);
         if (_store == null) return;
@@ -249,12 +278,20 @@ public partial class MainWindow
     private void PersistChat()
     {
         if (_store == null || _chatDamaged) return;
+        FinishAutoSave(); // Keep manuscript and chat transactions on this store serialized.
         try
         {
             if (_chat.Count > 100) _chat.RemoveRange(0, _chat.Count - 100);
             _store.SaveChat(JsonSerializer.SerializeToUtf8Bytes(_chat, new JsonSerializerOptions { WriteIndented = true }));
+            if (_chatSaveFailed && !_dirty) SetSaveStatus("● 已保存到本地", false);
             _chatSaveFailed = false;
         }
-        catch (Exception ex) { _chatSaveFailed = true; AddNotice("对话记录保存失败：" + ex.Message); }
+        catch (Exception ex)
+        {
+            _chatSaveFailed = true;
+            SetSaveStatus(_dirty ? "正文和对话尚未保存，请先保留草稿。" : "对话尚未保存，请在「项目」中另存为墨舟文档，保留当前聊天。", true);
+            SaveStatus.ToolTip = ex.Message;
+            AddNotice("对话记录保存失败：" + ex.Message);
+        }
     }
 }

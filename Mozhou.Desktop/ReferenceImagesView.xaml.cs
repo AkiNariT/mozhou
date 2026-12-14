@@ -4,6 +4,7 @@ using System.Security;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Mozhou.Core;
 
 namespace Mozhou.Desktop;
@@ -15,6 +16,8 @@ public partial class ReferenceImagesView : UserControl
     private List<ImageCard> _cards = [];
     private bool _isCharacter;
     private bool _updatingFilters;
+    private bool _thumbnailRefreshQueued;
+    private int _loadedStart, _loadedEnd;
 
     public event Action? AddRequested;
     public event Action<EntryImage>? PreviewRequested;
@@ -36,7 +39,12 @@ public partial class ReferenceImagesView : UserControl
     public ReferenceImagesView()
     {
         InitializeComponent();
-        Loaded += (_, _) => { if (ImagesExpander.IsExpanded) LoadThumbnails(); };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) QueueThumbnails();
+            else ReleaseThumbnails();
+        };
+        ImageStrip.ScrollChanged += (_, _) => QueueThumbnails();
         Unloaded += (_, _) => ReleaseThumbnails();
     }
 
@@ -105,10 +113,10 @@ public partial class ReferenceImagesView : UserControl
         NoMatches.Visibility = noMatches ? Visibility.Visible : Visibility.Collapsed;
         ImageStrip.Visibility = noMatches ? Visibility.Collapsed : Visibility.Visible;
         ImageStrip.ScrollToLeftEnd();
-        if (ImagesExpander.IsExpanded) LoadThumbnails();
+        QueueThumbnails();
     }
 
-    private void ImagesExpanded(object sender, RoutedEventArgs e) => LoadThumbnails();
+    private void ImagesExpanded(object sender, RoutedEventArgs e) => QueueThumbnails();
     private void ImagesCollapsed(object sender, RoutedEventArgs e) => ReleaseThumbnails();
     private void AddClick(object sender, RoutedEventArgs e) => AddRequested?.Invoke();
     private void PreviewClick(object sender, RoutedEventArgs e)
@@ -124,10 +132,34 @@ public partial class ReferenceImagesView : UserControl
         if (_isCharacter && sender is Button { Tag: EntryImage image }) EditLookRequested?.Invoke(image);
     }
 
+    private void QueueThumbnails()
+    {
+        if (_thumbnailRefreshQueued || !IsVisible || !ImagesExpander.IsExpanded) return;
+        _thumbnailRefreshQueued = true;
+        // Wait for the new selection and scroll extent. A navigation may hide the editor
+        // again or swap projects before the next layout pass.
+        Dispatcher.InvokeAsync(() =>
+        {
+            _thumbnailRefreshQueued = false;
+            if (IsVisible && ImagesExpander.IsExpanded) LoadThumbnails();
+        }, DispatcherPriority.Loaded);
+    }
+
     private void LoadThumbnails()
     {
-        foreach (var card in _cards)
+        if (_cards.Count == 0 || ImageStrip.ViewportWidth <= 0 || ImageStrip.ExtentWidth <= 0) return;
+        // The strip uses equal-width cards and physical scrolling. Keep one extra
+        // thumbnail on either side and release pixels that have scrolled out of view.
+        double stride = ImageStrip.ExtentWidth / _cards.Count;
+        int start = Math.Max(0, (int)Math.Floor(ImageStrip.HorizontalOffset / stride) - 1);
+        int end = Math.Min(_cards.Count, (int)Math.Ceiling((ImageStrip.HorizontalOffset + ImageStrip.ViewportWidth) / stride) + 1);
+        for (int i = _loadedStart; i < _loadedEnd; i++)
+            if (i < start || i >= end) _cards[i].Release();
+        _loadedStart = start;
+        _loadedEnd = end;
+        for (int i = start; i < end; i++)
         {
+            var card = _cards[i];
             if (card.Attempted) continue;
             card.Attempted = true;
             try
@@ -145,11 +177,8 @@ public partial class ReferenceImagesView : UserControl
 
     private void ReleaseThumbnails()
     {
-        foreach (var card in _cards)
-        {
-            card.Attempted = false;
-            card.SetResult(null, "");
-        }
+        for (int i = _loadedStart; i < _loadedEnd; i++) _cards[i].Release();
+        _loadedStart = _loadedEnd = 0;
     }
 
     private static string CleanLabel(string? value) => value?.Trim() ?? "";
@@ -182,6 +211,12 @@ public partial class ReferenceImagesView : UserControl
         public string PreviewHint => CanPreview ? $"放大查看：{Title}" : $"{Title} · {Placeholder}";
         public bool Attempted { get; set; }
         public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void Release()
+        {
+            Attempted = false;
+            SetResult(null, "");
+        }
 
         public void SetResult(BitmapSource? thumbnail, string placeholder)
         {

@@ -9,6 +9,7 @@ internal static class StreamingChecks
 {
     internal static void Run(Action<bool, string> check)
     {
+        AssistantContextChecks.Run(check);
         // Reverting to per-delta presentation must fail the batching assertion.
         var displayed = new StringBuilder();
         var flushes = 0;

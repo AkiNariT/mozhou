@@ -3,6 +3,35 @@ using Mozhou.Core;
 
 var tests = new (string Name, Action<string> Run)[]
 {
+    ("An unchanged refresh reuses verified metadata and does not replace the index", dir =>
+    {
+        var folder = SaveBook(dir, "cached", "索引里的标题");
+        var shelf = Shelf(dir);
+        shelf.Remember(folder, new ProjectStore(folder).Load());
+        var first = shelf.Refresh().Single();
+        File.SetLastWriteTimeUtc(shelf.FilePath, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var stamp = File.GetLastWriteTimeUtc(shelf.FilePath);
+        using (File.Open(new ProjectStore(folder).FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var second = Shelf(dir).Refresh().Single();
+            True(second.IsAvailable && second.Title == "索引里的标题", "unchanged book was unnecessarily reopened");
+        }
+        Equal(stamp, File.GetLastWriteTimeUtc(shelf.FilePath));
+        Equal(first.LastOpenedAt, Shelf(dir).Read().Single().LastOpenedAt);
+    }),
+    ("Remembering an outdated window cannot freeze stale metadata in the index", dir =>
+    {
+        var folder = SaveBook(dir, "cached", "旧稿");
+        using var store = new ProjectStore(folder);
+        var original = store.Load();
+        var changed = store.Load();
+        changed.Title = "另一窗口"; store.Save(changed);
+        var shelf = Shelf(dir);
+        shelf.Remember(folder, original);
+        Equal("另一窗口", shelf.Refresh().Single().Title);
+        File.Delete(store.FilePath);
+        True(!shelf.Refresh().Single().IsAvailable, "disappearing file stayed cached");
+    }),
     ("Standalone documents and same-ID copies retain independent bookshelf paths", dir =>
     {
         var document = Path.Combine(dir, "小说.mozhou"); var copy = Path.Combine(dir, "副本.mozhou");

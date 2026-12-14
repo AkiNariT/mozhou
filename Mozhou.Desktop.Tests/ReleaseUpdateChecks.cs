@@ -15,6 +15,14 @@ internal static class ReleaseUpdateChecks
             JsonSerializer.Serialize(new { tag_name = tag, draft, prerelease = preview, html_url = "file:///untrusted",
                 assets = new[] { new { name, browser_download_url = url, state } } });
 
+        const string v9Installer = "Mozhou-Setup-0.9.0-x64.exe";
+        const string v9Download = "https://github.com/AkiNariT/mozhou/releases/download/v0.9.0/" + v9Installer;
+        var v9 = Release("v0.9.0", v9Installer, v9Download);
+        check(ReleaseUpdate.Read(v9, current, installed: true).ActionUrl == v9Download,
+            "0.8.0 offers the published 0.9.0 installer");
+        check(ReleaseUpdate.Read(v9, new Version(0, 9, 0), installed: true).ActionUrl == null,
+            "0.9.0 does not offer its own installer as an upgrade");
+
         var next = ReleaseUpdate.Read(Release(), current, installed: true);
         check(next.Latest == new Version(0, 10, 0) && next.ActionUrl == download && next.IsInstaller,
             "numeric version comparison offers the exact x64 installer for a newer release");

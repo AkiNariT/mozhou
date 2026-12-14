@@ -9,6 +9,15 @@ public sealed class NovelProject
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
     public List<NovelEntry> Entries { get; set; } = [];
     public List<CharacterRelation> Relations { get; set; } = [];
+
+    // Capture on the editor thread. Immutable text can be shared, mutable objects cannot.
+    public NovelProject CreateSaveSnapshot()
+    {
+        var copy = (NovelProject)MemberwiseClone();
+        copy.Entries = Entries.ConvertAll(entry => entry.CopyForSave());
+        copy.Relations = Relations.ConvertAll(edge => edge.CopyForSave());
+        return copy;
+    }
 }
 
 public sealed class NovelEntry
@@ -25,12 +34,20 @@ public sealed class NovelEntry
     public double Y { get; set; } = 80;
     public List<string> LinkedIds { get; set; } = [];
     public List<EntryImage> Images { get; set; } = [];
+    internal NovelEntry CopyForSave()
+    {
+        var copy = (NovelEntry)MemberwiseClone();
+        copy.LinkedIds = [.. LinkedIds];
+        copy.Images = Images.ConvertAll(image => image.CopyForSave());
+        return copy;
+    }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
     public override string ToString() => Title;
 }
 
 public sealed class EntryImage
 {
+    internal EntryImage CopyForSave() => (EntryImage)MemberwiseClone();
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string FileName { get; set; } = "";
     public string Title { get; set; } = "";
@@ -41,6 +58,7 @@ public sealed class EntryImage
 
 public sealed class CharacterRelation
 {
+    internal CharacterRelation CopyForSave() => (CharacterRelation)MemberwiseClone();
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string FromId { get; set; } = "";
     public string ToId { get; set; } = "";

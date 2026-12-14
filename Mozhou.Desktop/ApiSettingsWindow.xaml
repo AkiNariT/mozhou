@@ -1,0 +1,55 @@
+<Window x:Class="Mozhou.Desktop.ApiSettingsWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource {x:Type Window}}" Title="模型与 API" Width="668" Height="680"
+        MinWidth="565" MinHeight="440" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+  <Grid Margin="24,22">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,16">
+      <Button DockPanel.Dock="Right" Content="选择 Codex 路径" Click="PathClick" Style="{StaticResource Ghost}"/>
+      <StackPanel>
+        <TextBlock Text="模型与 API" FontFamily="{StaticResource DisplayFont}" FontSize="21"/>
+        <TextBlock Text="启动时默认使用 Codex，切换至 API 后每次发送前均可核对原文。" Margin="0,6,0,0"
+                   Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
+      </StackPanel>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="0,0,8,0">
+        <TextBlock Text="自定义服务  ·  兼容 OpenAI Chat Completions" FontWeight="SemiBold" Foreground="{StaticResource Accent}"/>
+        <DockPanel Margin="0,8,0,10">
+          <Button DockPanel.Dock="Right" Content="删除" x:Name="DeleteAction" Click="DeleteClick" Margin="8,0,0,0"/>
+          <Button DockPanel.Dock="Right" Content="新增" Click="NewClick" Margin="8,0,0,0"/>
+          <ComboBox x:Name="Profiles" DisplayMemberPath="Name" SelectionChanged="ProfileChanged" AutomationProperties.Name="已保存的服务"/>
+        </DockPanel>
+        <TextBlock Text="配置名称" Margin="0,0,0,5"/>
+        <TextBox x:Name="NameBox" MaxLength="36" AutomationProperties.Name="配置名称"/>
+        <TextBlock Text="API 基址  ·  例如 https://example.com/v1 或 http://localhost:11434/v1"
+                   Margin="0,12,0,5" TextWrapping="Wrap"/>
+        <TextBox x:Name="AddressBox" MaxLength="512" TextChanged="AddressChanged" AutomationProperties.Name="API 基址"/>
+        <TextBlock Text="自动补全 /chat/completions。远程地址须使用 HTTPS，地址中请勿填写密钥。"
+                   Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0"/>
+        <TextBlock Text="模型 ID  ·  每行一个，也可用逗号分隔，第一项为默认模型" Margin="0,12,0,5" TextWrapping="Wrap"/>
+        <TextBox x:Name="ModelsBox" Height="72" AcceptsReturn="True" VerticalContentAlignment="Top"
+                 VerticalScrollBarVisibility="Auto" MaxLength="6000" AutomationProperties.Name="模型 ID"/>
+        <CheckBox x:Name="Streaming" Content="流式接收回答（SSE）" Margin="0,10,0,0"/>
+        <TextBlock Text="API 密钥  ·  无需认证的服务可留空" Margin="0,12,0,5"/>
+        <PasswordBox x:Name="KeyBox" Padding="10,7" Background="{StaticResource Surface}" Foreground="{StaticResource Ink}"
+                     BorderBrush="{StaticResource Line}" BorderThickness="1" AutomationProperties.Name="临时 API 密钥"/>
+        <TextBlock Text="密钥仅用于本次启用，不写入文件。更换配置或修改地址后请重新输入。"
+                   Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+      </StackPanel>
+    </ScrollViewer>
+    <StackPanel Grid.Row="2">
+      <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="{StaticResource ErrorInk}" Margin="0,8,0,0"/>
+      <DockPanel Margin="0,12,0,0">
+        <Button DockPanel.Dock="Left" Content="使用 Codex" Click="CodexClick"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button Content="取消" IsCancel="True" Margin="0,0,8,0"/>
+          <Button Content="保存并使用 API" Click="ApplyClick" Style="{StaticResource Primary}"/>
+        </StackPanel>
+      </DockPanel>
+    </StackPanel>
+  </Grid>
+</Window>

@@ -17,12 +17,18 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(750) };
     private readonly UserSettings _settings;
     private readonly ManuscriptStatistics _statistics = new();
-    private static readonly Dictionary<string, string> SectionNames = new() { ["chapter"] = "正文写作", ["character"] = "人设档案", ["graph"] = "人物关系", ["outline"] = "故事大纲", ["world"] = "世界观设定", ["note"] = "灵感笔记" };
+    private static readonly Dictionary<string, string> SectionNames = new() { ["chapter"] = "正文写作", ["character"] = "人设档案", ["graph"] = "人物关系", ["outline"] = "故事大纲", ["world"] = "世界观设定", ["note"] = "灵感笔记", ["memory"] = "长期记忆" };
     public MainWindow(string? initialProject)
     {
-        InitializeComponent(); _settings = SettingsStore.Read(); WireBookshelf(); WireReferenceImages();
-        _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); Flush(); };
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control) { Flush(); e.Handled = true; } };
+        InitializeComponent(); _settings = SettingsStore.Read(); WireBookshelf(); WireReferenceImages(); ApplyAppearance();
+        _saveTimer.Tick += (_, _) => BeginAutoSave();
+        Activated += (_, _) => { if (_store != null) UpdateGoalDisplay(); };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (e.Key == Key.S) { Flush(); e.Handled = true; }
+            else if (_store != null && e.Key is Key.F or Key.H) { e.Handled = true; FindBookClick(this, e); }
+        };
         CharacterGraph.Changed += () => { MarkDirty(); Flush(); };
         CharacterGraph.CharacterOpened += entry => { if (!Flush()) return; _section = "character"; RefreshNavigation(); RefreshList(entry.Id); };
         CharacterGraph.RelationSelected += EditRelation;
@@ -35,6 +41,7 @@ public partial class MainWindow : Window
     }
     private void OpenFolder(string folder)
     {
+        FinishAutoSave();
         var store = new ProjectStore(folder);
         NovelProject project;
         try { project = store.Load(); }
@@ -46,6 +53,8 @@ public partial class MainWindow : Window
         CloseReferencePreview();
         _store?.Dispose();
         _store = store; _project = project; _selected = null; _dirty = false; _section = "chapter";
+        _replacementUndo = null;
+        OpenWritingLedger(store.Location, project.Id);
         _settings.LastProjectPath = store.Location; SavePreferences();
         ProjectTitle.Text = project.Title; ProjectDescription.Text = string.IsNullOrWhiteSpace(project.Description) ? "属于你的故事，在这里展开。" : project.Description;
         PathStatus.Text = store.Location; PathStatus.ToolTip = store.Location;
@@ -85,16 +94,64 @@ public partial class MainWindow : Window
         EmptyPane.Visibility = Visibility.Collapsed;
         if (_section == "graph") RefreshGraph();
     }
+    private static bool Matches(NovelEntry entry, string query) => query.Length == 0
+        || entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || entry.Summary.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || entry.Tags.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || entry.Content.Contains(query, StringComparison.OrdinalIgnoreCase);
+
+    private List<NovelEntry> MatchingEntries(string query)
+    {
+        var kind = _section == "graph" ? "character" : _section;
+        return _project.Entries.Where(x => x.Kind == kind && Matches(x, query)).ToList();
+    }
+
+    private void DisplayEntries(List<NovelEntry> items, NovelEntry? entry, bool outsideFilter = false)
+    {
+        _refreshing = true;
+        try
+        {
+            EntryList.ItemsSource = items;
+            EntryList.SelectedItem = entry;
+            EntryCount.Text = outsideFilter ? $"{items.Count} 项 · 未匹配" : $"{items.Count} 个条目";
+            MoveControls.IsEnabled = string.IsNullOrWhiteSpace(SearchBox.Text);
+            EntryList.AllowDrop = _section=="chapter" && MoveControls.IsEnabled;
+            EntryList.ToolTip = _section!="chapter" ? null : EntryList.AllowDrop
+                ? "拖动章节，放到目标章节的上方或下方" : "清空搜索后可拖动章节排序";
+            MoveControls.ToolTip = MoveControls.IsEnabled ? null : "清空搜索后可调整条目顺序";
+        }
+        finally { _refreshing = false; }
+    }
     private void RefreshList(string? selectedId = null)
     {
         if (EntryList == null) return;
-        _refreshing = true;
-        var kind = _section == "graph" ? "character" : _section;
-        string q = SearchBox.Text.Trim();
-        var items = _project.Entries.Where(x => x.Kind == kind && (q.Length == 0 || (x.Title + "\n" + x.Summary + "\n" + x.Tags + "\n" + x.Content).Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
-        var entry = items.FirstOrDefault(x => x.Id == (selectedId ?? _selected?.Id)) ?? items.FirstOrDefault();
-        EntryList.ItemsSource = items; EntryList.SelectedItem = entry; EntryCount.Text = $"{items.Count} 个条目";
-        _refreshing = false; SelectEntry(entry);
+        // An explicit destination (graph card, new note) takes precedence over the old page's filter.
+        if (selectedId != null && SearchBox.Text.Length != 0)
+        {
+            _loading = true;
+            try { SearchBox.Clear(); }
+            finally { _loading = false; }
+        }
+        var items = MatchingEntries(SearchBox.Text.Trim());
+        var entry = items.FirstOrDefault(x => x.Id == (selectedId ?? _selected?.Id));
+        if (selectedId == null) entry ??= items.FirstOrDefault();
+        DisplayEntries(items, entry);
+        SelectEntry(entry);
+    }
+    private void RefreshAfterSave()
+    {
+        var query = SearchBox.Text.Trim();
+        if (query.Length == 0) EntryList.Items.Refresh();
+        else
+        {
+            // Editing can remove the only match. Do not move the caret to a different manuscript.
+            var items = MatchingEntries(query);
+            var chosen = EntryList.SelectedItem as NovelEntry ?? _selected;
+            var outside = chosen != null && !items.Contains(chosen);
+            DisplayEntries(items, outside ? null : chosen, outside);
+        }
+        UpdateCounts();
+        UpdateForeshadowReminder();
     }
     private void EntrySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -113,36 +170,51 @@ public partial class MainWindow : Window
         RefreshReferenceImages();
         if (_section != "graph") { EditorPane.Visibility = entry == null ? Visibility.Collapsed : Visibility.Visible; EmptyPane.Visibility = entry == null ? Visibility.Visible : Visibility.Collapsed; }
         UpdateCounts();
+        UpdateForeshadowReminder();
     }
     private void EditorChanged(object sender, TextChangedEventArgs e)
     {
         if (_loading || _selected == null) return;
+        var recordWords = sender == ContentBox && _selected.Kind == "chapter";
+        var before = recordWords ? _statistics.GetEntryStatistics(_selected).WordCount : 0;
         _selected.Title = TitleBox.Text; _selected.Group = GroupBox.Text; _selected.Tags = TagsBox.Text; _selected.Summary = SummaryBox.Text; _selected.Content = ContentBox.Text; _selected.UpdatedAt = DateTimeOffset.Now;
+        if (recordWords) TrackWriting(_statistics.GetEntryStatistics(_selected).WordCount - before);
         MarkDirty(); UpdateCounts();
     }
-    private void MarkDirty() { _dirty = true; SetSaveStatus("● 有修改，正在等待保存…", false); _saveTimer.Stop(); _saveTimer.Start(); }
+    private void MarkDirty()
+    {
+        _revision++;
+        _dirty = true;
+        SetSaveStatus("● 有修改，正在等待保存…", false);
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
     private bool Flush()
     {
         _saveTimer.Stop();
+        if (!FinishAutoSave()) return false;
         if (_store == null) return true;
+        // A previous manuscript save succeeded while the local ledger was busy.
+        if (!_dirty && _pendingWords.Count > 0) SaveWritingProgress(new(_pendingWords));
         if (_dirty) try
         {
             _project.UpdatedAt = DateTimeOffset.Now; _store.Save(_project); _dirty = false;
+            SaveWritingProgress(new(_pendingWords));
             SetSaveStatus($"● 已保存到本地 · {DateTime.Now:HH:mm:ss}", false);
-            EntryList.Items.Refresh(); UpdateCounts();
+            RefreshAfterSave();
         }
-        catch (ConflictException ex) { SetSaveStatus("保存暂停：文件已被修改。请在「项目」中另存当前小说副本，再处理原文件。", true); SaveStatus.ToolTip = ex.Message; return false; }
-        catch (Exception ex) { SetSaveStatus("保存失败：" + ex.Message, true); return false; }
+        catch (Exception ex) { return SaveFailed(ex); }
         if (_chatSaveFailed) PersistChat();
         if (_chatSaveFailed) { SetSaveStatus("对话尚未保存，请在「项目」中另存为墨舟文档，保留当前聊天。", true); return false; }
         return true;
     }
-    private void SetSaveStatus(string text, bool error) { SaveStatus.Text = text; if (!error) SaveStatus.ToolTip = null; SaveStatus.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(error ? "#B24832" : "#6B8271")); }
+    private void SetSaveStatus(string text, bool error) { SaveStatus.Text = text; if (!error) SaveStatus.ToolTip = null; SaveStatus.Foreground = (Brush)FindResource(error ? "ErrorInk" : "SavedInk"); }
     private void UpdateCounts()
     {
         var entry = _statistics.GetEntryStatistics(_selected);
         EntryWords.Text = $"{entry.WordCount:N0} 字 · {entry.ParagraphCount} 段";
         TotalWords.Text = $"{_statistics.GetChapterWordCount(_project):N0}";
+        UpdateGoalDisplay();
     }
     private void SearchChanged(object sender, TextChangedEventArgs e) { if (!_loading && _store != null && Flush()) RefreshList(); }
     private void AddEntryClick(object sender, RoutedEventArgs e)
@@ -168,7 +240,7 @@ public partial class MainWindow : Window
     private void MoveDownClick(object sender, RoutedEventArgs e) => MoveEntry(1);
     private void MoveEntry(int direction)
     {
-        if (_selected == null || !Flush()) return;
+        if (_selected == null || !string.IsNullOrWhiteSpace(SearchBox.Text) || !Flush()) return;
         var same = _project.Entries.Where(x => x.Kind == _selected.Kind).ToList(); int index = same.IndexOf(_selected), next = index + direction;
         if (next < 0 || next >= same.Count) return;
         int a = _project.Entries.IndexOf(_selected), b = _project.Entries.IndexOf(same[next]);
@@ -189,6 +261,8 @@ public partial class MainWindow : Window
         }
         if (!Flush() && MessageBox.Show(this, "保存尚未成功。关闭将丢失窗口内未保存的修改。仍然关闭？", "尚未保存", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
         RememberCurrentProject();
+        StopShelfRefresh();
+        _api = null;
         ClearReferenceImages(); _store?.Dispose(); _store = null;
         _saveTimer.Stop(); _generationCancellation?.Cancel(); if (_codex != null) _ = _codex.DisposeAsync();
     }

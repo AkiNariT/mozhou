@@ -1,0 +1,66 @@
+<Window x:Class="Mozhou.Desktop.BookSearchWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Style="{StaticResource {x:Type Window}}" Title="全书查找与替换" Width="830" Height="695"
+ MinWidth="705" MinHeight="570" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+ <Grid Margin="26,20,26,20">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+   <RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <DockPanel Margin="0,0,0,16">
+   <TextBlock Text="全书查找与替换" FontSize="24" FontFamily="{StaticResource DisplayFont}"/>
+   <TextBlock Foreground="{StaticResource Muted}" Text="按字面查找 · 替换前自动保留历史" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12"/>
+  </DockPanel>
+  <Grid Grid.Row="1">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="180"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+   <TextBlock Text="查找" VerticalAlignment="Center" Margin="0,0,16,0"/>
+   <TextBox x:Name="Query" Grid.Column="1" Margin="0,0,10,0" MaxLength="4096" AutomationProperties.Name="查找文字" ToolTip="输入关键词，按 Enter 查找"/>
+   <ComboBox x:Name="Area" Grid.Column="2" Margin="0,0,10,0" SelectedIndex="0" AutomationProperties.Name="查找范围"/>
+   <Button Grid.Column="3" Style="{StaticResource Primary}" Content="查找" Click="FindClick" IsDefault="True" Padding="20,5"/>
+   <TextBlock Grid.Row="1" Text="替换为" VerticalAlignment="Center" Margin="0,9,16,0"/>
+   <TextBox Grid.Row="1" x:Name="Replacement" Grid.Column="1" MaxLength="4096" Margin="0,9,10,0" AutomationProperties.Name="替换为" ToolTip="留空会删除命中的文字，替换前需再次确认"/>
+   <CheckBox Grid.Row="1" x:Name="MatchCase" Grid.Column="2" Content="区分大小写" VerticalAlignment="Center" Margin="0,9,0,0"/>
+   <Button Grid.Row="1" Grid.Column="3" Style="{StaticResource Ghost}" Content="关闭" Margin="0,9,0,0" IsCancel="True"/>
+  </Grid>
+  <DockPanel Grid.Row="2" Margin="0,11,0,6">
+   <Button Content="全选" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Click="SelectAllClick"/>
+   <Button Content="全不选" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Click="SelectNoneClick"/>
+   <TextBlock x:Name="Summary" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+  </DockPanel>
+  <ListBox x:Name="Results" Grid.Row="3" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+           ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+           SelectionChanged="SelectedRow" AutomationProperties.Name="匹配字段列表">
+   <ListBox.ItemTemplate>
+    <DataTemplate>
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <CheckBox IsChecked="{Binding Include,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Name}" Click="ToggleRow" Margin="0,0,8,0" VerticalAlignment="Center"/>
+      <StackPanel Grid.Column="1">
+       <TextBlock Text="{Binding Name}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+       <TextBlock Text="{Binding Sample}" Foreground="{StaticResource Muted}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" FontSize="12"/>
+      </StackPanel>
+      <TextBlock Grid.Column="2" Text="{Binding CountText}" VerticalAlignment="Center" Margin="15,0,0,0" Foreground="{StaticResource Accent}"/>
+     </Grid>
+    </DataTemplate>
+   </ListBox.ItemTemplate>
+  </ListBox>
+  <Border Grid.Row="4" Background="{StaticResource Surface}" Padding="14,10" Margin="0,10,0,12">
+   <StackPanel>
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Content="下一处" Click="NextClick" Style="{StaticResource Ghost}" Padding="8,3" MinHeight="22" FontSize="12"/>
+     <Button DockPanel.Dock="Right" Content="上一处" Click="PrevClick" Style="{StaticResource Ghost}" Padding="8,3" MinHeight="22" FontSize="12"/>
+     <TextBlock x:Name="WhereLabel" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    </DockPanel>
+    <TextBlock x:Name="Original" TextWrapping="Wrap" LineHeight="20" MaxHeight="42" TextTrimming="CharacterEllipsis" Margin="0,6,0,4"/>
+    <TextBlock x:Name="Preview" TextWrapping="Wrap" LineHeight="20" MaxHeight="42" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Accent}"/>
+   </StackPanel>
+  </Border>
+  <DockPanel Grid.Row="5">
+   <Button x:Name="ApplyButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="替换勾选项…" Click="ReplaceCheckedClick" Margin="10,0,0,0"/>
+   <Button x:Name="OneButton" DockPanel.Dock="Right" Content="只替换这一处…" Click="ReplaceSingleClick" Margin="10,0,0,0"/>
+   <Button x:Name="GoButton" DockPanel.Dock="Left" Content="定位到原文" Click="GoClick" HorizontalAlignment="Left"/>
+  </DockPanel>
+ </Grid>
+</Window>

@@ -7,12 +7,12 @@ namespace Mozhou.Core;
 
 public sealed class ConflictException(string message) : IOException(message);
 
-public sealed class ProjectStore : IDisposable
+public sealed partial class ProjectStore : IDisposable
 {
     private const string ProjectName = "project.mozhou.json", PreviousName = "project.mozhou.json.bak", ChatName = "assistant-chat.json";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private byte[]? _baseline;
-    private bool _hasBaseline;
+    private sealed record ManuscriptBaseline(byte[] Bytes, string Id);
+    private ManuscriptBaseline? _baseline;
     private NovelProject? _project;
     private byte[]? _chatBaseline;
     private bool _disposed;
@@ -33,21 +33,34 @@ public sealed class ProjectStore : IDisposable
     public byte[]? ReadChat()
     {
         ThrowIfDisposed();
-        var path = Path.Combine(Folder, ChatName);
-        var bytes = IsDocument ? new SingleFileDocument(Location).ReadFile(ChatName) : File.Exists(path) ? File.ReadAllBytes(path) : null;
+        var bytes = IsDocument ? new SingleFileDocument(Location).ReadChat(EnsureSameBook) : ReadLegacyChat();
         _chatBaseline = bytes?.ToArray(); return bytes;
+    }
+
+    private byte[]? ReadLegacyChat()
+    {
+        var path = Path.Combine(Folder, ChatName);
+        var bytes = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        EnsureSameBook(ReadCurrent());
+        return bytes;
     }
 
     public void SaveChat(byte[] bytes)
     {
         ThrowIfDisposed(); ArgumentNullException.ThrowIfNull(bytes);
         if (IsDocument)
-            new SingleFileDocument(Location).WriteFiles(new Dictionary<string, byte[]?> { [ChatName] = bytes }, expectedChat: _chatBaseline, checkChat: true);
+            new SingleFileDocument(Location).WriteChat(bytes, _chatBaseline, EnsureSameBook);
         else
         {
-            Directory.CreateDirectory(Folder);
+            if (_baseline == null) Directory.CreateDirectory(Folder);
+            using var gate = AcquireWriteLock();
             var path = Path.Combine(Folder, ChatName); var temporary = WriteTemporary(path, bytes);
-            try { File.Move(temporary, path, true); }
+            try
+            {
+                if (!Same(_chatBaseline, ReadLegacyChat()))
+                    throw new ConflictException("小说对话已被其他窗口修改，请重新打开后再保存。");
+                File.Move(temporary, path, true);
+            }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
         _chatBaseline = bytes.ToArray();
@@ -56,45 +69,44 @@ public sealed class ProjectStore : IDisposable
     public void SaveDocumentCopy(string destination, NovelProject current, byte[]? chatOverride = null)
     {
         ThrowIfDisposed(); ArgumentNullException.ThrowIfNull(current);
-        if (IsDocument && _hasBaseline && !File.Exists(Location))
+        if (IsDocument && _baseline != null && !File.Exists(Location))
             throw new FileNotFoundException("源文档已移动或删除，无法生成完整副本。可先导出正文保留当前内容。", Location);
         var target = ValidateDestination(destination);
         if (!string.Equals(Path.GetExtension(target), ".mozhou", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("单文件小说副本须使用 .mozhou 扩展名。");
         if (File.Exists(target) || Directory.Exists(target)) throw new IOException("目标已存在，请选择新的小说文件名。");
         var copy = JsonSerializer.Deserialize<NovelProject>(JsonSerializer.SerializeToUtf8Bytes(current, JsonOptions), JsonOptions)!;
-        Validate(copy, upgradeFormat: true); Images.ValidateReferences(copy);
+        Validate(copy, upgradeFormat: true);
         copy.UpdatedAt = DateTimeOffset.Now;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(copy, JsonOptions);
         var pending = Images.PendingFiles();
         if (!IsDocument)
         {
             using var gate = Directory.Exists(Folder) ? AcquireWriteLock() : null;
+            EnsureCopySource(ReadCurrent(), copy.Id);
+            Images.ValidateReferences(copy);
             SingleFileDocument.CreateNew(target, LegacyCopyFiles(bytes, chatOverride));
             return;
         }
-        if (!File.Exists(Location))
+        if (_baseline == null && !File.Exists(Location))
         {
+            Images.ValidateReferences(copy);
             var files = pending.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
             files[ProjectName] = bytes;
             if (chatOverride != null) files[ChatName] = chatOverride;
             SingleFileDocument.CreateNew(target, files); return;
         }
 
-        // Apply draft overrides to a private complete snapshot before publishing the new document.
-        var staging = target + "." + Guid.NewGuid().ToString("N") + ".tmp.mozhou";
-        try
+        new SingleFileDocument(Location).CopyTo(target, staged =>
         {
-            new SingleFileDocument(Location).CopyTo(staging);
-            var staged = new SingleFileDocument(staging);
+            EnsureCopySource(staged.ReadFile(ProjectName), copy.Id);
             var changes = pending.ToDictionary(pair => pair.Key, pair => (byte[]?)pair.Value, StringComparer.OrdinalIgnoreCase);
             changes[ProjectName] = bytes;
             if (chatOverride != null) changes[ChatName] = chatOverride;
             staged.WriteFiles(changes);
             // Check the final staged snapshot, including pending images, before it becomes visible.
-            using (var verify = new ProjectStore(staging)) verify.Images.ValidateReferences(verify.Load());
-            File.Move(staging, target, false);
-        }
-        finally { DeletePrivateDocument(staging); }
+            using var verify = new ProjectStore(staged.Path);
+            verify.Images.ValidateReferences(verify.Load());
+        });
     }
 
     private IEnumerable<KeyValuePair<string, byte[]>> LegacyCopyFiles(byte[] current, byte[]? chatOverride)
@@ -113,7 +125,8 @@ public sealed class ProjectStore : IDisposable
             foreach (var path in Directory.GetFiles(backups, "*.json").OrderBy(path => path, StringComparer.Ordinal))
             {
                 if (IsLink(path)) throw new IOException("历史备份不能是符号链接。");
-                yield return new("backups/" + Path.GetFileName(path), File.ReadAllBytes(path));
+                var name = "backups/" + Path.GetFileName(path);
+                yield return new(name, HistoryStorage.Decode(name, File.ReadAllBytes(path)));
             }
         }
         var chat = Path.Combine(Folder, ChatName);
@@ -124,12 +137,6 @@ public sealed class ProjectStore : IDisposable
             yield return new(ChatName, File.ReadAllBytes(chat));
         }
         foreach (var image in Images.EnumerateFiles()) yield return new("assets/images/" + Path.GetFileName(image), File.ReadAllBytes(image));
-    }
-
-    private static void DeletePrivateDocument(string staging)
-    {
-        foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" })
-            if (File.Exists(staging + suffix)) File.Delete(staging + suffix);
     }
 
     public void Dispose()
@@ -149,7 +156,7 @@ public sealed class ProjectStore : IDisposable
         ThrowIfDisposed();
         var bytes = ReadCurrent() ?? throw new FileNotFoundException("小说正文不存在。", FilePath);
         var project = Parse(bytes);
-        _baseline = bytes; _hasBaseline = true; _project = project;
+        _baseline = new(bytes, project.Id); _project = project;
         return project;
     }
 
@@ -168,55 +175,102 @@ public sealed class ProjectStore : IDisposable
         try
         {
             EnsureUnchanged(ReadCurrent());
-            if (previous != null)
-            {
-                SaveTimestamp(previous);
-                EnsureUnchanged(ReadCurrent());
-                File.Replace(temporary, FilePath, FilePath + ".bak", true);
-            }
+            if (previous != null) ReplaceWithHistory(temporary, previous, rotatePrevious: true);
             else File.Move(temporary, FilePath, false);
-            _baseline = bytes; _hasBaseline = true; _project = project;
+            _baseline = new(bytes, project.Id); _project = project;
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    public NovelProject RestorePrevious()
+    // The background writer owns snapshot. Keep exports bound to the UI's draft without reading it on this thread.
+    public void SaveSnapshot(NovelProject snapshot, NovelProject live)
+    {
+        ArgumentNullException.ThrowIfNull(live);
+        Save(snapshot);
+        _project = live;
+    }
+
+    public IReadOnlyList<string> ListHistory()
     {
         ThrowIfDisposed();
-        if (IsDocument) return RestoreDocumentPrevious();
+        if (IsDocument) return new SingleFileDocument(Location).ListFiles("backups/").Reverse().ToArray();
+        var directory = Path.Combine(Folder, "backups");
+        if (!Directory.Exists(directory)) return [];
+        if (IsLink(directory)) throw new IOException("备份目录不能是符号链接。");
+        return Directory.EnumerateFiles(directory, "project-*.json")
+            .Where(path => !IsLink(path))
+            .Select(path => "backups/" + Path.GetFileName(path))
+            .OrderByDescending(name => name, StringComparer.Ordinal).ToArray();
+    }
+
+    public NovelProject RestoreHistory(string name)
+    {
+        ThrowIfDisposed();
+        SingleFileDocument.ValidateName(name);
+        if (!name.StartsWith("backups/", StringComparison.Ordinal)) throw new InvalidDataException("请选择一份保存历史。");
+        if (_baseline == null) throw new InvalidOperationException("请先打开小说，再选择历史版本。");
+        return Restore(name);
+    }
+
+    public NovelProject RestorePrevious() => Restore(null);
+
+    private NovelProject Restore(string? historyName)
+    {
+        ThrowIfDisposed();
+        if (IsDocument) return RestoreDocument(historyName);
         Directory.CreateDirectory(Folder);
         using var gate = AcquireWriteLock();
-        var backup = File.ReadAllBytes(FilePath + ".bak");
-        var restored = Parse(backup); // 先验证备份，出错不动原文件。
         var current = ReadCurrent();
+        if (_baseline != null) EnsureUnchanged(current); // A fresh store must still be able to recover a missing or damaged manuscript.
+        var backup = historyName == null ? File.ReadAllBytes(FilePath + ".bak") : ReadLegacyHistory(historyName);
+        var restored = ValidateRestore(backup, historyName);
         var temporary = WriteTemporary(FilePath, backup);
         try
         {
             if (!Same(current, ReadCurrent())) throw new ConflictException("恢复期间文件被其他程序修改，请重新打开后重试。");
             if (current != null)
             {
-                // 保留恢复前现场（包括损坏内容）；.bak 仍是已知可读的版本。
-                SaveTimestamp(current);
-                if (!Same(current, ReadCurrent())) throw new ConflictException("恢复期间文件被其他程序修改，请重新打开后重试。");
-                File.Replace(temporary, FilePath, null, true);
+                // Recovery from .bak can involve a broken main. Only a named restore has a
+                // verified current manuscript, so only that operation may rotate .bak.
+                ReplaceWithHistory(temporary, current, rotatePrevious: historyName != null);
             }
             else File.Move(temporary, FilePath, false);
-            _baseline = backup; _hasBaseline = true; _project = restored;
+            _baseline = new(backup, restored.Id); _project = restored;
             return restored;
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private byte[] ReadLegacyHistory(string name)
+    {
+        var directory = Path.Combine(Folder, "backups");
+        var path = Path.Combine(directory, Path.GetFileName(name));
+        if (IsLink(directory) || IsLink(path)) throw new IOException("历史备份不能是符号链接。");
+        // Older applications may have exported a packed document row directly to a ZIP.
+        return HistoryStorage.Decode(name, File.ReadAllBytes(path));
+    }
+
+    private NovelProject ValidateRestore(byte[] backup, string? historyName)
+    {
+        var restored = Parse(backup);
+        if (historyName != null)
+        {
+            EnsureProjectId(restored.Id);
+            Images.ValidateReferences(restored, includePending: false);
+        }
+        return restored;
     }
 
     private void SaveDocument(NovelProject project)
     {
         var previous = ReadCurrent();
         EnsureUnchanged(previous);
-        if (!_hasBaseline && File.Exists(Location))
+        if (_baseline == null && File.Exists(Location))
             throw new ConflictException("现有小说文档尚未成功读取，未覆盖原文件。");
         project.UpdatedAt = DateTimeOffset.Now;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(project, JsonOptions);
         var pending = Images.PendingFiles();
-        if (!_hasBaseline)
+        if (_baseline == null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Location)!);
             var files = pending.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
@@ -233,23 +287,26 @@ public sealed class ProjectStore : IDisposable
                 changes[PreviousName] = previous;
                 AddDocumentHistory(document, changes, previous);
             }
-            document.WriteFiles(changes, expectedProject: _baseline, checkProject: true);
+            document.WriteFiles(changes, expectedProject: _baseline.Bytes, checkProject: true);
         }
         // Retain pending imports on every failure so a complete rescue copy remains possible.
-        _baseline = bytes; _hasBaseline = true; _project = project;
+        _baseline = new(bytes, project.Id); _project = project;
         Images.AcceptPending(pending);
     }
 
-    private NovelProject RestoreDocumentPrevious()
+    private NovelProject RestoreDocument(string? historyName)
     {
         var document = new SingleFileDocument(Location);
         var current = document.ReadFile(ProjectName);
-        var backup = document.ReadFile(PreviousName) ?? throw new FileNotFoundException("小说文档没有上一版本。", Location);
-        var restored = Parse(backup);
+        if (_baseline != null) EnsureUnchanged(current);
+        var backup = document.ReadFile(historyName ?? PreviousName)
+            ?? throw new FileNotFoundException(historyName == null ? "小说文档没有上一版本。" : "所选历史版本已不存在，请重新选择。", Location);
+        var restored = ValidateRestore(backup, historyName);
         var changes = new Dictionary<string, byte[]?> { [ProjectName] = backup };
+        if (historyName != null) changes[PreviousName] = current;
         if (current != null) AddDocumentHistory(document, changes, current);
         document.WriteFiles(changes, expectedProject: current, checkProject: true);
-        _baseline = backup; _hasBaseline = true; _project = restored;
+        _baseline = new(backup, restored.Id); _project = restored;
         return restored;
     }
 
@@ -257,7 +314,7 @@ public sealed class ProjectStore : IDisposable
     {
         var name = $"backups/project-{DateTime.UtcNow:yyyyMMdd-HHmmss-fffffff}-{Guid.NewGuid():N}.json";
         changes[name] = previous;
-        foreach (var old in document.ListFiles("backups/").Append(name).OrderByDescending(value => value, StringComparer.Ordinal).Skip(30))
+        foreach (var old in document.ListFiles("backups/").Reverse().Skip(29))
             changes[old] = null;
     }
 
@@ -278,6 +335,7 @@ public sealed class ProjectStore : IDisposable
                     var main = zip.GetEntry(ProjectName) ?? throw new FileNotFoundException("小说正文不存在。", Location);
                     using var input = main.Open(); using var memory = new MemoryStream(); input.CopyTo(memory);
                     var savedProject = Parse(memory.ToArray());
+                    EnsureProjectId(savedProject.Id);
                     var files = zip.Entries.Select(entry => entry.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     foreach (var image in savedProject.Entries.SelectMany(entry => entry.Images))
                         if (!files.Contains("assets/images/" + image.FileName)) throw new FileNotFoundException("小说文档缺少参考图片：" + image.FileName);
@@ -290,6 +348,7 @@ public sealed class ProjectStore : IDisposable
         using var gate = AcquireWriteLock();
         var current = File.ReadAllBytes(FilePath);
         var project = Parse(current);
+        EnsureProjectId(project.Id);
         var images = new ProjectImageStore(Folder);
         images.ValidateReferences(project);
         var imageFiles = images.EnumerateFiles();
@@ -372,21 +431,57 @@ public sealed class ProjectStore : IDisposable
     private static bool Same(byte[]? left, byte[]? right) => left == null ? right == null : right != null && left.AsSpan().SequenceEqual(right);
     private void EnsureUnchanged(byte[]? current)
     {
-        if ((!_hasBaseline && current != null) || (_hasBaseline && !Same(_baseline, current)))
+        if (!Same(_baseline?.Bytes, current))
             throw new ConflictException("小说文件已被其他程序修改或删除。为保护两份内容，本次保存已停止，请备份当前文字并重新打开小说。");
     }
 
-    private void SaveTimestamp(byte[] bytes)
+    // A newer revision of the same book is valid for chat and for rescuing a conflicting draft.
+    private void EnsureSameBook(byte[]? current)
+    {
+        if (_baseline != null && !Same(_baseline.Bytes, current))
+            EnsureProjectId(current == null ? null : Parse(current).Id);
+    }
+
+    private void EnsureProjectId(string? id)
+    {
+        if (_baseline != null && _baseline.Id != id)
+            throw new ConflictException("原位置的小说已移动或被其他作品替换。请先导出当前正文，再重新打开原稿。");
+    }
+
+    private void EnsureCopySource(byte[]? current, string draftId)
+    {
+        var sourceId = current == null ? null : Parse(current).Id;
+        EnsureProjectId(sourceId);
+        if (sourceId != null && sourceId != draftId)
+            throw new ConflictException("当前草稿与源文档属于不同作品，未生成副本。请先导出正文。");
+    }
+
+    private void ReplaceWithHistory(string newMain, byte[] current, bool rotatePrevious)
     {
         var directory = Path.Combine(Folder, "backups");
         if (Directory.Exists(directory) && IsLink(directory)) throw new IOException("备份目录不能是符号链接。");
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, $"project-{DateTime.UtcNow:yyyyMMdd-HHmmss-fffffff}-{Guid.NewGuid():N}.json");
-        var temporary = WriteTemporary(path, bytes);
+        var temporary = WriteTemporary(path, current);
         try { File.Move(temporary, path, false); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
-        // 清理失败也发生在替换正文之前，避免“报错但正文已经写入”的含糊状态。
-        TrimBackups();
+        try
+        {
+            if (!Same(current, ReadCurrent())) throw new ConflictException("替换期间文件已被其他程序修改，请重新打开后重试。");
+            File.Replace(newMain, FilePath, rotatePrevious ? FilePath + ".bak" : null, true);
+        }
+        catch
+        {
+            // Never evict the selected oldest version on a failed replacement. If the
+            // original is gone or unreadable, keep our safety copy as well.
+            try { if (Same(current, ReadCurrent())) File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+        // A cleanup error after the commit must not turn a successful save into a failed one.
+        // A locked surplus history remains recoverable and is retried on the next save.
+        try { TrimBackups(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private void TrimBackups()
@@ -458,7 +553,8 @@ public sealed class ProjectStore : IDisposable
     {
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
         using var output = archive.CreateEntry(name, CompressionLevel.Optimal).Open();
-        input.CopyTo(output, 64 * 1024);
+        if (name.StartsWith("backups/", StringComparison.Ordinal)) HistoryStorage.ExportLegacy(name, input, output);
+        else input.CopyTo(output, 64 * 1024);
     }
     private static void AddZipBytes(ZipArchive archive, string name, byte[] bytes)
     {

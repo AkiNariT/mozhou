@@ -1,0 +1,67 @@
+<Window x:Class="Mozhou.Desktop.AppearanceWindow" x:ClassModifier="internal"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="外观与排版" Style="{StaticResource {x:Type Window}}"
+ Width="540" Height="520" MinWidth="460" MinHeight="450"
+ WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+ <Grid Margin="26,24">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition Height="*"/>
+   <RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <StackPanel>
+   <TextBlock Text="外观与排版" FontFamily="{StaticResource DisplayFont}" FontSize="23"/>
+   <TextBlock Text="主题用于整个工作台。字体与行距只改变编辑区显示，书稿内容和导出格式保持不变。"
+              TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,18" FontSize="12" LineHeight="19"/>
+  </StackPanel>
+  <Grid Grid.Row="1">
+   <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="1.15*"/><ColumnDefinition Width="1.75*"/>
+    <ColumnDefinition Width=".85*"/><ColumnDefinition Width="1*"/>
+   </Grid.ColumnDefinitions>
+   <StackPanel Margin="0,0,12,0">
+    <TextBlock Text="主题" Margin="0,0,0,7"/>
+    <ComboBox x:Name="ThemeChoice" AutomationProperties.Name="主题" SelectionChanged="ChoiceChanged">
+     <ComboBoxItem Content="浅色"/><ComboBoxItem Content="深色"/>
+    </ComboBox>
+   </StackPanel>
+   <StackPanel Grid.Column="1" Margin="0,0,12,0">
+    <TextBlock Text="正文字体" Margin="0,0,0,7"/>
+    <ComboBox x:Name="FontChoice" AutomationProperties.Name="正文字体" SelectedValuePath="Source"
+              TextSearch.TextPath="Label" SelectionChanged="ChoiceChanged">
+     <ComboBox.ItemTemplate><DataTemplate>
+      <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}"/>
+     </DataTemplate></ComboBox.ItemTemplate>
+    </ComboBox>
+   </StackPanel>
+   <StackPanel Grid.Column="2" Margin="0,0,12,0">
+    <TextBlock Text="字号" Margin="0,0,0,7"/>
+    <ComboBox x:Name="SizeChoice" AutomationProperties.Name="字号" SelectionChanged="ChoiceChanged"/>
+   </StackPanel>
+   <StackPanel Grid.Column="3">
+    <TextBlock Text="行距" Margin="0,0,0,7"/>
+    <ComboBox x:Name="SpacingChoice" AutomationProperties.Name="行距" SelectionChanged="ChoiceChanged">
+     <ComboBox.ItemTemplate><DataTemplate>
+      <TextBlock Text="{Binding StringFormat={}{0:0.0} 倍}"/>
+     </DataTemplate></ComboBox.ItemTemplate>
+    </ComboBox>
+   </StackPanel>
+  </Grid>
+  <Grid Grid.Row="2" Margin="0,18,0,20">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+   <TextBlock Text="预览" Margin="0,0,0,8" Foreground="{StaticResource Muted}" FontSize="12"/>
+   <TextBox x:Name="Sample" Grid.Row="1" IsReadOnly="True" VerticalContentAlignment="Top" Padding="16,10"
+            TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="正文排版预览"
+            Text="窗外落起了小雨。&#x0d;&#x0a;她把最后一页信纸摊在灯下，借着暖黄的光，读出了那个许久未曾提起的名字。"/>
+  </Grid>
+  <Grid Grid.Row="3">
+   <Button x:Name="ResetButton" Content="恢复默认" Click="ResetClick" HorizontalAlignment="Left" Style="{StaticResource Ghost}"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <Button Content="取消" IsCancel="True" MinWidth="74" Margin="0,0,10,0"/>
+    <Button Content="保存设置" Click="SaveClick" IsDefault="True" Style="{StaticResource Primary}" MinWidth="92"/>
+   </StackPanel>
+  </Grid>
+ </Grid>
+</Window>
