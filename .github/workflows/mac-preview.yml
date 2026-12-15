@@ -1,0 +1,145 @@
+name: Mac preview and manuscript exchange
+on:
+  push:
+    branches: [feature/mozhou-mac-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-source:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Create synthetic manuscripts with the published Windows v0.9.1 core
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest 'https://github.com/AkiNariT/mozhou/releases/download/v0.9.1/Mozhou-0.9.1-win-x64.zip' -OutFile old.zip
+          if ((Get-FileHash old.zip).Hash -ne 'b70b3010eca8e5812e506b2a99de5beedcc972d95825899e81eade15b4b03bf7') { throw 'Release SHA-256 mismatch' }
+          Expand-Archive -LiteralPath old.zip -DestinationPath old
+          ./packaging/Test-ManuscriptExchange.ps1 -Stage windows-create -AssemblyPath ./old/Mozhou.Core.dll -TempRoot ./fixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: from-windows
+          path: fixtures/
+          retention-days: 2
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-engine
+          path: old/Mozhou.Core.dll
+          retention-days: 2
+          if-no-files-found: error
+
+  mac:
+    needs: windows-source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build, sign, test UI, launch actual app and verify SQLite
+        id: build
+        shell: bash
+        run: |
+          dotnet new globaljson --sdk-version 8.0.400 --roll-forward latestFeature
+          dotnet --version
+          bash packaging/build-mac.sh artifacts
+      - uses: actions/download-artifact@v5
+        with:
+          name: from-windows
+          path: fixtures
+      - name: Edit Windows books and create new Mac books
+        shell: pwsh
+        run: ./packaging/Test-ManuscriptExchange.ps1 -Stage candidate-edit-create -AssemblyPath '${{ steps.build.outputs.core }}' -TempRoot ./fixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: from-mac-${{ matrix.arch }}
+          path: fixtures/
+          retention-days: 2
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mozhou-osx-${{ matrix.arch }}
+          path: artifacts/*-osx-${{ matrix.arch }}.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  windows-return:
+    needs: mac
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: windows-engine
+          path: old
+      - uses: actions/download-artifact@v5
+        with:
+          name: from-mac-${{ matrix.arch }}
+          path: fixtures
+      - name: Restore the returned Mac content in released Windows v0.9.1 and edit Mac-created books
+        shell: pwsh
+        run: |
+          if ((Get-FileHash ./old/Mozhou.Core.dll).Hash -ne '6b68b402c8eaaf92d06ec9cff6c328b2bc42f1b5a41078f2ee43da6407350d11') { throw 'Core SHA-256 mismatch' }
+          ./packaging/Test-ManuscriptExchange.ps1 -Stage windows-check-edit -AssemblyPath ./old/Mozhou.Core.dll -TempRoot ./fixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: return-to-mac-${{ matrix.arch }}
+          path: fixtures/
+          retention-days: 2
+          if-no-files-found: error
+
+  mac-return:
+    needs: windows-return
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: return-to-mac-${{ matrix.arch }}
+          path: fixtures
+      - uses: actions/download-artifact@v5
+        with:
+          name: Mozhou-osx-${{ matrix.arch }}
+          path: native
+      - run: ditto -x -k native/*.zip native/
+      - name: Verify versions edited on Windows and undo the restore on the original Mac architecture
+        shell: pwsh
+        run: ./packaging/Test-ManuscriptExchange.ps1 -Stage candidate-check -AssemblyPath ./native/Mozhou.app/Contents/MacOS/Mozhou.Core.dll -TempRoot ./fixtures

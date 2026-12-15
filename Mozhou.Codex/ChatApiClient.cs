@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 
 [assembly: InternalsVisibleTo("Mozhou.Desktop.Tests")]
+[assembly: InternalsVisibleTo("Mozhou.Mac.Tests")]
 
 namespace Mozhou.Codex;
 

@@ -2,7 +2,9 @@
 
 <img src="Mozhou.Desktop/Assets/Mozhou.png" width="96" height="96" alt="墨舟朱砂折带图标">
 
-墨舟是一款 Windows 本地小说写作工具。你可以在同一个工作台写正文、整理人设和世界观、安排剧情、核对旧稿。离线也能写作，AI 功能按需启用。
+墨舟是一款本地小说写作工具。你可以在同一个工作台写正文、整理人设和世界观、安排剧情、核对旧稿。离线也能写作，AI 功能按需启用。
+
+本分支包含 **Mac 1.0.0 Preview 1** 和 Windows v0.9.1。两端共用书稿格式，继续编辑旧稿前请先备份。Mac 测试包按 Apple 芯片和 Intel 两种架构提供，见 [Mac 版说明](docs/mac-preview.md)。下方的 EXE 和 Windows ZIP 仅用于 Windows。
 
 ## v0.9.1 修复与优化
 

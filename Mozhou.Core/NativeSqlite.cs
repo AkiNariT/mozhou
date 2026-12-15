@@ -5,13 +5,22 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Mozhou.Core;
 
-// Windows supplies SQLite; all SQL passed to this internal wrapper is application-owned.
+// Use the OS SQLite on both desktops. All SQL passed to this wrapper is application-owned.
 // C API contracts: https://www.sqlite.org/c3ref/intro.html
 internal sealed class NativeSqlite : IDisposable
 {
     private const int Ok = 0, Row = 100, Done = 101;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly DatabaseHandle handle;
+
+    static NativeSqlite()
+    {
+        // The macOS system library may live only in dyld's shared cache.
+        if (OperatingSystem.IsMacOS())
+            NativeLibrary.SetDllImportResolver(typeof(NativeSqlite).Assembly,
+                (name, _, _) => name == "winsqlite3.dll"
+                    ? NativeLibrary.Load("/usr/lib/libsqlite3.dylib") : IntPtr.Zero);
+    }
 
     internal NativeSqlite(string path, bool writable)
     {
@@ -41,7 +50,15 @@ internal sealed class NativeSqlite : IDisposable
         catch { handle.Dispose(); throw; }
     }
 
-    private void Configure(int option, int value) => Check(Native.Configure(handle, option, value, IntPtr.Zero));
+    private void Configure(int option, int value)
+    {
+        // sqlite3_db_config(db, op, ...) is variadic. The Darwin arm64 ABI places
+        // its unnamed arguments in 8-byte stack slots, skipping registers x2–x7.
+        int rc = OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            ? Native.ConfigureAppleArm64(handle, option, 0, 0, 0, 0, 0, 0, value, IntPtr.Zero)
+            : Native.Configure(handle, option, value, IntPtr.Zero);
+        Check(rc);
+    }
 
     internal Statement Prepare(string sql)
     {
@@ -188,6 +205,8 @@ internal sealed class NativeSqlite : IDisposable
     private static class Native
     {
         private const string Library = "winsqlite3.dll";
+        [DllImport(Library, EntryPoint = "sqlite3_db_config", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int ConfigureAppleArm64(DatabaseHandle db, int option, nint x2, nint x3, nint x4, nint x5, nint x6, nint x7, long value, IntPtr result);
         [DllImport(Library, EntryPoint = "sqlite3_open_v2", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int Open(byte[] filename, out IntPtr db, int flags, IntPtr vfs);
         [DllImport(Library, EntryPoint = "sqlite3_close_v2", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int Close(IntPtr db);
         [DllImport(Library, EntryPoint = "sqlite3_db_config", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static extern int Configure(DatabaseHandle db, int option, int value, IntPtr result);

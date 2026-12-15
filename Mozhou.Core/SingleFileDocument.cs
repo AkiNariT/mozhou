@@ -248,7 +248,8 @@ public sealed class SingleFileDocument
         if (database.Text("PRAGMA journal_mode") != "delete") throw new InvalidDataException("小说容器日志模式不受支持。");
         // v1 has exactly our table and its primary-key index. No triggers, views, virtual tables,
         // expression indexes, generated columns, or SQL supplied by the document are accepted.
-        using var rows = database.Prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name");
+        // The sqlite_schema alias is not present on some older macOS releases.
+        using var rows = database.Prepare("SELECT type,name,tbl_name,sql FROM main.sqlite_master ORDER BY name");
         var table = false; var index = false;
         while (rows.Step())
         {

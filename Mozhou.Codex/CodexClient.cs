@@ -40,6 +40,12 @@ public sealed class CodexClient(string executablePath, string workingDirectory) 
     public static string? FindExecutable()
     {
         var runtime = Environment.GetEnvironmentVariable("CODEX_APP_RUNTIME_CLI_PATH");
+        if (OperatingSystem.IsMacOS())
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var candidates = MacExecutables(home, runtime, Environment.GetEnvironmentVariable("PATH"));
+            return candidates.FirstOrDefault(IsExecutable);
+        }
         if (!string.IsNullOrEmpty(runtime) && File.Exists(runtime)) return Path.GetFullPath(runtime);
         var bin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenAI", "Codex", "bin");
         if (Directory.Exists(bin))
@@ -59,6 +65,33 @@ public sealed class CodexClient(string executablePath, string workingDirectory) 
             catch (ArgumentException) { }
         }
         return null;
+    }
+
+    // Finder launches GUI apps without the interactive shell's full PATH. Do not run a
+    // login shell to recover it, and never resolve an empty PATH entry against a book.
+    internal static IEnumerable<string> MacExecutables(string home, string? runtime, string? path)
+    {
+        if (!string.IsNullOrEmpty(runtime) && Path.IsPathFullyQualified(runtime)) yield return runtime;
+        const string bundled = "Codex.app/Contents/Resources/codex";
+        yield return "/Applications/" + bundled;
+        if (Path.IsPathFullyQualified(home))
+            yield return Path.Combine(home, "Applications", bundled);
+        foreach (var folder in (path ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries))
+            if (Path.IsPathFullyQualified(folder)) yield return Path.Combine(folder, "codex");
+        yield return "/opt/homebrew/bin/codex";
+        yield return "/usr/local/bin/codex";
+        if (Path.IsPathFullyQualified(home)) yield return Path.Combine(home, ".local", "bin", "codex");
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    private static bool IsExecutable(string path)
+    {
+        try
+        {
+            const UnixFileMode execute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            return File.Exists(path) && (File.GetUnixFileMode(path) & execute) != 0;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or ArgumentException) { return false; }
     }
 
     // These are per-child/per-thread overrides, not writes to the user's configuration.
@@ -92,6 +125,16 @@ public sealed class CodexClient(string executablePath, string workingDirectory) 
                 RedirectStandardError = true, StandardInputEncoding = new UTF8Encoding(false),
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
+            if (OperatingSystem.IsMacOS())
+            {
+                // npm's "codex" shim may depend on /usr/bin/env node.
+                start.Environment.TryGetValue("PATH", out var path);
+                var folders = (path ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(Path.IsPathFullyQualified)
+                    .Concat(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
+                    .Distinct(StringComparer.Ordinal);
+                start.Environment["PATH"] = string.Join(':', folders);
+            }
             foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("CODEX_", StringComparison.OrdinalIgnoreCase)
                 || k.StartsWith("OPENAI_", StringComparison.OrdinalIgnoreCase)
                 || k.StartsWith("AZURE_OPENAI", StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
