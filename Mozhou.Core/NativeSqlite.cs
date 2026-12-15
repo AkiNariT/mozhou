@@ -11,15 +11,20 @@ internal sealed class NativeSqlite : IDisposable
 {
     private const int Ok = 0, Row = 100, Done = 101;
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    private static readonly bool ExtensionApiPresent = true;
     private readonly DatabaseHandle handle;
 
     static NativeSqlite()
     {
         // The macOS system library may live only in dyld's shared cache.
-        if (OperatingSystem.IsMacOS())
-            NativeLibrary.SetDllImportResolver(typeof(NativeSqlite).Assembly,
-                (name, _, _) => name == "winsqlite3.dll"
-                    ? NativeLibrary.Load("/usr/lib/libsqlite3.dylib") : IntPtr.Zero);
+        if (!OperatingSystem.IsMacOS()) return;
+        var library = NativeLibrary.Load("/usr/lib/libsqlite3.dylib");
+        NativeLibrary.SetDllImportResolver(typeof(NativeSqlite).Assembly,
+            (name, _, _) => name == "winsqlite3.dll" ? library : IntPtr.Zero);
+        // Apple's SQLite can omit the entire load-extension subsystem. Such builds
+        // reject even disabling it with SQLITE_MISUSE (21). Keep other checks strict.
+        ExtensionApiPresent = NativeLibrary.TryGetExport(library, "sqlite3_load_extension", out _)
+            || NativeLibrary.TryGetExport(library, "sqlite3_enable_load_extension", out _);
     }
 
     internal NativeSqlite(string path, bool writable)
@@ -32,7 +37,7 @@ internal sealed class NativeSqlite : IDisposable
             Check(result);
             Check(Native.BusyTimeout(handle, 3000));
             Configure(1002, 0); // ENABLE_TRIGGER
-            Configure(1005, 0); // ENABLE_LOAD_EXTENSION (both SQL and C API)
+            if (ExtensionApiPresent) Configure(1005, 0); // ENABLE_LOAD_EXTENSION (both SQL and C API)
             Configure(1010, 1); // DEFENSIVE
             Configure(1015, 0); // ENABLE_VIEW
             Configure(1017, 0); // TRUSTED_SCHEMA
