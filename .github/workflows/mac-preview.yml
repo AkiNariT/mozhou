@@ -150,4 +150,4 @@ jobs:
       - run: ditto -x -k native/*.zip native/
       - name: Verify versions edited on Windows and undo the restore on the original Mac architecture
         shell: pwsh
-        run: ./packaging/Test-ManuscriptExchange.ps1 -Stage candidate-check -AssemblyPath ./native/Mozhou.app/Contents/MacOS/Mozhou.Core.dll -TempRoot ./fixtures
+        run: ./packaging/Test-ManuscriptExchange.ps1 -Stage candidate-check -AssemblyPath ./native/Mozhou.app/Contents/Resources/Managed/Mozhou.Core.dll -TempRoot ./fixtures

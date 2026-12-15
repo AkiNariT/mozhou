@@ -34,5 +34,5 @@ subprocess.run([sys.argv[1], '--verify-bundle'], check=True, timeout=90)
 PY
 echo "Verified native application: $archive"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-  echo "core=$app/Contents/MacOS/Mozhou.Core.dll" >> "$GITHUB_OUTPUT"
+  echo "core=$app/Contents/Resources/Managed/Mozhou.Core.dll" >> "$GITHUB_OUTPUT"
 fi

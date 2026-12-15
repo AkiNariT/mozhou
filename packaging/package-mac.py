@@ -208,8 +208,17 @@ def bundle(app, files, modules, options):
     mac, resources = contents / "MacOS", contents / "Resources"
     mac.mkdir(parents=True)
     resources.mkdir()
+    # macOS treats regular files in MacOS as nested code. Seal the managed
+    # files as resources, keeping the adjacent paths the .NET host probes.
+    links = options.sign and not options.rcodesign
+    managed = resources / "Managed"
+    if links:
+        managed.mkdir()
     for name, source in files.items():
         target = mac / name
+        if links and not native(name):
+            target.symlink_to("../Resources/Managed/" + name)
+            target = managed / name
         shutil.copyfile(source, target)
         target.chmod(0o755 if native(name) else 0o644)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info_plist()))
@@ -232,24 +241,32 @@ def bundle(app, files, modules, options):
     return manifest
 
 
-def make_zip(app, archive, files, manifest, rid, signed):
+def make_zip(app, archive, files, manifest, rid, signed, links):
     hashes = {}
+    prefix = APP + "/Contents/"
+    binaries = prefix + "MacOS/"
+    managed = prefix + "Resources/Managed/" if links else binaries
+    targets = {binaries + name: ("../Resources/Managed/" + name).encode("utf-8")
+               for name in files if links and not native(name)}
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for file in sorted(app.rglob("*")):
-            require(not file.is_symlink(), "Unexpected link in bundle")
-            if file.is_dir():
+            if not file.is_symlink() and file.is_dir():
                 continue
             relative = file.relative_to(app.parent).as_posix()
             info = zipfile.ZipInfo(relative)
             info.create_system = 3
-            mode = 0o755 if native(file.name) else 0o644
-            info.external_attr = (stat.S_IFREG | mode) << 16
-            data = file.read_bytes()
+            if file.is_symlink():
+                data = os.fsencode(os.readlink(file))
+                require(targets.get(relative) == data, f"Unexpected link: {relative}")
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                z.writestr(info, data, compress_type=zipfile.ZIP_STORED)
+            else:
+                mode = 0o755 if native(file.name) else 0o644
+                info.external_attr = (stat.S_IFREG | mode) << 16
+                data = file.read_bytes()
+                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
             hashes[relative] = hashlib.sha256(data).digest()
-            z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
 
-    prefix = APP + "/Contents/"
-    binaries = prefix + "MacOS/"
     with zipfile.ZipFile(archive) as z:
         require(len(z.infolist()) == len(hashes) and set(z.namelist()) == hashes.keys(), "ZIP contents mismatch")
         require(plistlib.loads(z.read(prefix + "Info.plist")) == info_plist(), "Invalid Info.plist")
@@ -267,6 +284,9 @@ def make_zip(app, archive, files, manifest, rid, signed):
             data = z.read(entry)
             name = entry.filename
             require(hashlib.sha256(data).digest() == hashes[name], f"ZIP integrity error: {name}")
+            if name in targets:
+                require(stat.S_ISLNK(entry.external_attr >> 16) and data == targets[name],
+                        f"Invalid managed file link: {name}")
             if not name.startswith(binaries):
                 continue
             leaf = name[len(binaries):]
@@ -279,7 +299,7 @@ def make_zip(app, archive, files, manifest, rid, signed):
                 if leaf == HOST and not has_signature:
                     require(not signed, "Missing apphost signature after codesign")
                     print("WARNING: unsigned apphost. Use the macOS signing build before distribution.", file=sys.stderr)
-        archived = "".join(f"{hashes[binaries + name].hex()}  MacOS/{name}\n"
+        archived = "".join(f"{hashes[managed + name].hex()}  MacOS/{name}\n"
                            for name in sorted(files) if not native(name)).encode("utf-8")
         require(archived == manifest, "ZIP does not match the managed manifest")
 
@@ -304,7 +324,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mozhou-build-", dir=target.parent) as stage:
         app, archive = Path(stage) / APP, Path(stage) / target.name
         manifest = bundle(app, files, modules, options)
-        make_zip(app, archive, files, manifest, options.rid, signed)
+        make_zip(app, archive, files, manifest, options.rid, signed, options.sign and not options.rcodesign)
         archive.replace(target)
     print(f"Verified {len(files)} publish files, {options.rid}, ad-hoc signing={signed}")
     print(f"{hashlib.sha256(target.read_bytes()).hexdigest()}  {target.name}")
