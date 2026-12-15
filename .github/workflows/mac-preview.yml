@@ -61,7 +61,13 @@ jobs:
         shell: bash
         run: |
           uname -m
-          sqlite3 :memory: "SELECT sqlite_version(), sqlite_compileoption_used('OMIT_LOAD_EXTENSION');"
+          sqlite3 --version
+          python3 - <<'PY'
+          import ctypes
+          system = ctypes.CDLL("/usr/lib/libsqlite3.dylib")
+          for symbol in ["sqlite3_load_extension", "sqlite3_enable_load_extension"]:
+              print(symbol, "available:", hasattr(system, symbol))
+          PY
           dotnet new globaljson --sdk-version 8.0.400 --roll-forward latestFeature
           dotnet --version
           bash packaging/build-mac.sh artifacts
