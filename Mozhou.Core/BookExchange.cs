@@ -14,13 +14,16 @@ public sealed partial class ProjectStore
     }
 
     public void ExportPublication(string destination, bool overwrite = false)
+        => WritePublication(destination, overwrite, null);
+
+    private void WritePublication(string destination, bool overwrite, NovelProject? prepared)
     {
         ThrowIfDisposed();
         string extension = Path.GetExtension(destination).ToLowerInvariant();
         if (extension is not (".epub" or ".docx")) throw new IOException("请选择 .docx 或 .epub 文件。");
         string target = ValidateDestination(destination);
         if (!overwrite && File.Exists(target)) throw new IOException("目标已存在，请另选文件名或确认替换。");
-        var book = _project ?? Load();
+        var book = prepared ?? _project ?? Load();
         var chapters = book.Entries.Where(x => x.Kind == "chapter").ToList();
         if (chapters.Count == 0) throw new InvalidDataException("书稿中还没有正文章节。");
         string temp = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName());

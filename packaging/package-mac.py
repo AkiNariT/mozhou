@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 
 
-VERSION = "1.0.0-preview.1"
+VERSION = "1.0.0-preview.2"
 APP = "Mozhou.app"
 HOST = "Mozhou.Mac"
 IDENTIFIER = "io.github.akinarit.mozhou"
@@ -162,7 +162,7 @@ def info_plist():
         "CFBundleExecutable": HOST,
         "CFBundleIconFile": "Mozhou.icns",
         "CFBundleShortVersionString": VERSION.split("-")[0],
-        "CFBundleVersion": "1.0.0b1",
+        "CFBundleVersion": "1.0.0b2",
         "MozhouVersion": VERSION,
         "NSHighResolutionCapable": True,
         "NSPrincipalClass": "NSApplication",

@@ -240,7 +240,7 @@ public partial class MainWindow
             Make("追加原条目", (_, _) =>
             {
                 if (!Flush()) return;
-                var target = _project.Entries.FirstOrDefault(x => x.Id == answer.EntryId);
+                var target = _project.Entries.FirstOrDefault(x => x.Id == answer.EntryId && x.Kind != ChapterDesk.Bin);
                 if (target == null) { AddNotice("原条目已删除，请将回答另存为笔记。"); return; }
                 if (MessageBox.Show(this, $"把这段回答追加到「{target.Title}」末尾？", $"采用 {service} 内容", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
                 target.Content = target.Content.TrimEnd() + "\n\n" + answer.Text; target.UpdatedAt = DateTimeOffset.Now;

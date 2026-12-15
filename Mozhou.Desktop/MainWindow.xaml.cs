@@ -21,7 +21,14 @@ public partial class MainWindow : Window
     public MainWindow(string? initialProject)
     {
         InitializeComponent(); _settings = SettingsStore.Read(); WireBookshelf(); WireReferenceImages(); ApplyAppearance();
+        ChapterHost.Content = BuildChapterBar();
+        InstallWritingAids();
+        ContentBox.TextChanged += (_, _) =>
+        {
+            if (_referenceOpen && (ReferenceSource.SelectedItem as DeskReference)?.Id == _selected?.Id) UpdateReferenceText();
+        };
         _saveTimer.Tick += (_, _) => BeginAutoSave();
+        _draftClock.Tick += PreserveDraft;
         Activated += (_, _) => { if (_store != null) UpdateGoalDisplay(); };
         PreviewKeyDown += (_, e) =>
         {
@@ -55,6 +62,7 @@ public partial class MainWindow : Window
         CloseReferencePreview();
         _store?.Dispose();
         _store = store; _project = project; _selected = null; _dirty = false; _section = "chapter";
+        _chapters = new ChapterDesk(SettingsStore.DataRoot, store.Location, project);
         _replacementUndo = null;
         OpenWritingLedger(store.Location, project.Id);
         _settings.LastProjectPath = store.Location; SavePreferences();
@@ -64,6 +72,7 @@ public partial class MainWindow : Window
         RefreshNavigation(); RefreshList(); UpdateCounts(); SetSaveStatus("● 已保存到本地", false);
         PromptBox.Clear(); ClearChatForProject();
         RememberCurrentProject(); ShowEditor();
+        OfferRecovery(store);
     }
     private static bool HasPreviousVersion(ProjectStore store)
     {
@@ -136,9 +145,14 @@ public partial class MainWindow : Window
         }
         var items = MatchingEntries(SearchBox.Text.Trim());
         var entry = items.FirstOrDefault(x => x.Id == (selectedId ?? _selected?.Id));
-        if (selectedId == null) entry ??= items.FirstOrDefault();
+        if (selectedId == null)
+        {
+            var last = _chapters?.Last(_section == "graph" ? "character" : _section);
+            entry ??= items.FirstOrDefault(x => x.Id == last) ?? items.FirstOrDefault();
+        }
         DisplayEntries(items, entry);
         SelectEntry(entry);
+        if (entry != null) EntryList.ScrollIntoView(entry);
     }
     private void RefreshAfterSave()
     {
@@ -154,6 +168,7 @@ public partial class MainWindow : Window
         }
         UpdateCounts();
         UpdateForeshadowReminder();
+        RefreshChapterBar();
     }
     private void EntrySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -163,16 +178,20 @@ public partial class MainWindow : Window
     }
     private void SelectEntry(NovelEntry? entry)
     {
+        CaptureDesk();
         _selected = entry; _loading = true;
         TitleBox.Text = entry?.Title ?? ""; GroupBox.Text = entry?.Group ?? ""; SummaryBox.Text = entry?.Summary ?? ""; TagsBox.Text = entry?.Tags ?? ""; ContentBox.Text = entry?.Content ?? "";
         foreach (var box in new[] { TitleBox, GroupBox, TagsBox, SummaryBox, ContentBox }) { box.IsUndoEnabled = false; box.IsUndoEnabled = true; }
         GroupLabel.Text = entry?.Kind == "character" ? "所属阵营 / 身份" : entry?.Kind == "chapter" ? "所属分卷" : "分类";
         EditorBreadcrumb.Text = $"{_project.Title}  /  {SectionNames.GetValueOrDefault(entry?.Kind ?? _section, "创作资料")}";
         _loading = false;
+        RestoreDeskView();
+        RefreshChapterBar();
         RefreshReferenceImages();
         if (_section != "graph") { EditorPane.Visibility = entry == null ? Visibility.Collapsed : Visibility.Visible; EmptyPane.Visibility = entry == null ? Visibility.Visible : Visibility.Collapsed; }
         UpdateCounts();
         UpdateForeshadowReminder();
+        RefreshReferencePane();
     }
     private void EditorChanged(object sender, TextChangedEventArgs e)
     {
@@ -190,6 +209,7 @@ public partial class MainWindow : Window
         SetSaveStatus("● 有修改，正在等待保存…", false);
         _saveTimer.Stop();
         _saveTimer.Start();
+        if (!_draftClock.IsEnabled) _draftClock.Start();
     }
     private bool Flush()
     {
@@ -202,7 +222,7 @@ public partial class MainWindow : Window
         {
             _project.UpdatedAt = DateTimeOffset.Now; _store.Save(_project); _dirty = false;
             SaveWritingProgress(new(_pendingWords));
-            SetSaveStatus($"● 已保存到本地 · {DateTime.Now:HH:mm:ss}", false);
+            ProtectedSave($"● 已保存到本地 · {DateTime.Now:HH:mm:ss}");
             RefreshAfterSave();
         }
         catch (Exception ex) { return SaveFailed(ex); }
@@ -234,6 +254,15 @@ public partial class MainWindow : Window
     private void DeleteEntryClick(object sender, RoutedEventArgs e)
     {
         if (_selected == null || _generating || !Flush()) return;
+        if (_selected.Kind == "chapter")
+        {
+            if (MessageBox.Show(this,$"把「{_selected.Title}」移到回收站？正文、参考图与章节状态仍会保存在书稿中，可单独恢复。",
+                "移到回收站",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            var draft = _project.CreateSaveSnapshot();
+            ChapterDesk.Recycle(draft,_selected.Id);
+            CommitToolProject(draft,"章节已移入回收站");
+            return;
+        }
         if (MessageBox.Show(this, $"删除「{_selected.Title}」？\n人物的关联连线也会移除。可通过项目菜单恢复上一次保存。", "删除条目", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         var id = _selected.Id; _project.Entries.Remove(_selected); _project.Relations.RemoveAll(r => r.FromId == id || r.ToId == id); foreach (var x in _project.Entries) x.LinkedIds.Remove(id);
         _selected = null; MarkDirty(); Flush(); RefreshList(); RefreshGraph();
@@ -252,6 +281,7 @@ public partial class MainWindow : Window
     {
         _focus = !_focus; NavColumn.Width = new GridLength(_focus ? 0 : 154); ListColumn.Width = new GridLength(_focus ? 0 : 216); AssistantColumn.Width = new GridLength(_focus ? 0 : 316);
         NavigationPane.Visibility = ListPane.Visibility = AssistantPane.Visibility = _focus ? Visibility.Collapsed : Visibility.Visible; FocusButton.Content = _focus ? "退出专注" : "专注写作";
+        UpdateSidePanel();
     }
     private void ShowError(string title, Exception ex) { SetSaveStatus(title + "：" + ex.Message, true); MessageBox.Show(this, ex.Message, title, MessageBoxButton.OK, MessageBoxImage.Warning); }
     private void WindowClosing(object? sender, CancelEventArgs e)
@@ -263,9 +293,11 @@ public partial class MainWindow : Window
         }
         if (!Flush() && MessageBox.Show(this, "保存尚未成功。关闭将丢失窗口内未保存的修改。仍然关闭？", "尚未保存", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
         RememberCurrentProject();
+        EndDesk();
         StopShelfRefresh();
         _api = null;
         ClearReferenceImages(); _store?.Dispose(); _store = null;
+        _draftClock.Stop();
         _saveTimer.Stop(); _generationCancellation?.Cancel(); if (_codex != null) _ = _codex.DisposeAsync();
     }
 }

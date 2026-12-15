@@ -25,7 +25,7 @@ internal sealed partial class MainWindow
     {
         using var stream=typeof(MainWindow).Assembly.GetManifestResourceStream("Logo.png")!;
         var brand=Row(new Image{Source=new Bitmap(stream),Width=48,Height=48},Label("墨舟",26,true));
-        var caps=Row(Command("使用说明",Help),Command("外观与排版",Appearance),Command("版本与更新",Updates));
+        var caps=Row(Command("本机草稿与备份",ShowProtection),Command("使用说明",Help),Command("外观与排版",Appearance),Command("版本与更新",Updates));
         var header=Layout("*","*,Auto",(brand,0,0),(caps,0,1));
         var actions=Row(Command("导入 Word / EPUB",ImportBook),Command("打开小说",PickOpen),Primary(Command("＋  新建小说",NewBook)));
         var title=Layout("*","*,Auto",(Label("我的书架",30,true),0,0),(actions,0,1));
@@ -207,6 +207,19 @@ internal sealed partial class MainWindow
     }
     private async Task Export(string ext)
     {
+        bool typeset=false;
+        if(ext!="zip")
+        {
+            var snapshot=_project.CreateSaveSnapshot();
+            var scan=await Task.Run(()=>PublicationReview.Scan(snapshot));
+            var review=Dialog("导出前检查",590,295);
+            var actions=Row(Button("取消",()=>review.Close()),Button("统一排版",()=>review.Close(true)),
+                Primary(Button("保留原样",()=>review.Close(false))));
+            review.Content=Layout("*,12,Auto","*",(new ScrollViewer { Content=new TextBlock
+                {TextWrapping=TextWrapping.Wrap,LineHeight=24,Text=scan.Report} },0,0),(actions,2,0));
+            if(await review.ShowDialog<bool?>(this) is not bool answer)return;
+            typeset=answer;
+        }
         var path=await Destination("导出 "+ext.ToUpperInvariant(),_project.Title+(ext=="zip"?DateTime.Now.ToString("-yyyyMMdd-HHmm"):""),ext);
         if(path==null)return;
         _body.IsEnabled=false;
@@ -215,14 +228,8 @@ internal sealed partial class MainWindow
             if(!await FlushAsync() && ext=="zip") return;
             await Task.Run(()=>
             {
-                switch(ext)
-                {
-                    case "zip": _store.CreateBackup(path); break;
-                    case "md": _store.ExportMarkdown(path); break;
-                    case "txt": _store.ExportText(path); break;
-                    case "docx": case "epub": _store.ExportPublication(path,overwrite:true); break;
-                    default: throw new ArgumentOutOfRangeException(nameof(ext));
-                }
+                if(ext=="zip") _store.CreateBackup(path);
+                else _store.ExportReviewed(path,ext,typeset,true);
             });
             Status("已导出到 "+path);
         }

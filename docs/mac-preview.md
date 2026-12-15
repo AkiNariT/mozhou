@@ -1,4 +1,6 @@
-# 墨舟 Mac 版 1.0.0 Preview 1
+# 墨舟 Mac 版 1.0.0 Preview 2
+
+新加入的备份、标签、章节状态、回收站、资料对照及剧情核对见[写作与恢复说明](writing-preview.md)。
 
 本分支新增 Avalonia 桌面程序，保留原有 WPF 程序。二者使用相同的 Mozhou.Core 书稿模型、保存事务、历史压缩算法、恢复流程、图片管理、文字工具及 Mozhou.Codex 服务客户端。
 

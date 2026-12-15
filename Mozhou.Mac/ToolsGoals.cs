@@ -77,6 +77,25 @@ internal sealed class GoalsTool : ToolWindow
         monthNet.Text = $"净增 {dates.Sum(d => (decimal)totals.Net(d)):N0} 字　·　正增长 {dates.Count(d => totals.Net(d) > 0)} 天";
         double max = Math.Max(1, dates.Max(d => Math.Abs((double)totals.Net(d))));
         days.Children.Clear();
+        var calendar=WritingAids.Calendar(totals,month,today);
+        var heat=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*,*,*,*,*,*"),
+            RowDefinitions=new RowDefinitions(string.Join(",",Enumerable.Repeat("Auto",calendar[^1].Row+2)))};
+        for(int i=0;i<7;i++)
+        {
+            var title=Ui.Label("一二三四五六日"[i].ToString(),12,true);
+            title.TextAlignment=TextAlignment.Center;
+            Grid.SetColumn(title,i);heat.Children.Add(title);
+        }
+        foreach(var day in calendar)
+        {
+            var label=Ui.Label(day.Caption,12,day.Date==today);
+            label.TextAlignment=TextAlignment.Center;
+            var cell=new Border { Child=label,Padding=new Avalonia.Thickness(2,6),Margin=new Avalonia.Thickness(2),
+                Background=Brush.Parse(day.Color),CornerRadius=new Avalonia.CornerRadius(4),Opacity=day.Future ? .42 : 1};
+            ToolTip.SetTip(cell,day.Detail);
+            Grid.SetRow(cell,day.Row+1); Grid.SetColumn(cell,day.Column); heat.Children.Add(cell);
+        }
+        days.Children.Add(heat);
         foreach (var d in dates)
         {
             long net = totals.Net(d);

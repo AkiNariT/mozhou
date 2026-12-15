@@ -11,7 +11,7 @@ internal sealed partial class MainWindow
     private async Task AppendAiAnswer(ChatRecord answer)
     {
         if (!await FlushAsync()) return;
-        var target = _project.Entries.FirstOrDefault(e => e.Id == answer.EntryId);
+        var target = _project.Entries.FirstOrDefault(e => e.Id == answer.EntryId && e.Kind != ChapterDesk.Bin);
         if (target == null) { await Ui.Message(this, "原条目已删除，请将回答另存为笔记。"); return; }
         if (!await Ui.Confirm(this, $"把这段回答追加到「{target.Title}」末尾？")) return;
         if (!_project.Entries.Contains(target) || !_aiHistory.Rows.Contains(answer)) return;

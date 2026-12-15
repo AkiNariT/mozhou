@@ -145,6 +145,37 @@ $runStage = {
         Test-Fixture $store ($store.RestorePrevious()) 32 $changedChat
     }
 
+    # Check the new metadata across an actual v0.9.1 edit, independent of
+    # the history fixtures so their expected revision numbers stay stable.
+    if ($step -ne 'windows-create') {
+        $desk = [Mozhou.Core.ProjectStore]::new((Join-Path $folder '章节工作区.mozhou'))
+        try {
+            if ($step -eq 'candidate-edit-create') {
+                $draft = [Mozhou.Core.ProjectContent]::CreateDemo()
+                $removed = [Mozhou.Core.ProjectContent]::CreateEntry('chapter')
+                $removed.Title = '撤回章节'
+                $removed.Content = '回收站内容 🌊'
+                $draft.Entries.Add($removed)
+                [Mozhou.Core.ChapterDesk]::SetStatus($draft.Entries[0],2)
+                [Mozhou.Core.ChapterDesk]::Recycle($draft,$removed.Id)
+                $desk.Save($draft)
+            } elseif ($step -eq 'windows-check-edit') {
+                $draft = $desk.Load()
+                if ($draft.Entries[-1].Kind -ne 'chapter-bin') { throw 'Legacy reader lost chapter bin' }
+                $draft.Entries[0].Content = '旧版 Windows 续写'
+                $desk.Save($draft)
+            } else {
+                $draft = $desk.Load()
+                if ([Mozhou.Core.ChapterDesk]::Status($draft.Entries[0]) -ne 2) { throw 'Lost final status' }
+                [Mozhou.Core.ChapterDesk]::Restore($draft,$draft.Entries[-1].Id)
+                $desk.Save($draft)
+                $draft = $desk.Load()
+                if ($draft.Entries[0].Content -ne '旧版 Windows 续写' -or $draft.Entries[-1].Kind -ne 'chapter' -or
+                    $draft.Entries[-1].Content -ne '回收站内容 🌊') { throw 'Chapter recovery failed' }
+            }
+            Write-Output "PASS $step chapter status and bin"
+        } finally { $desk.Dispose() }
+    }
     $jobs = switch ($step) {
         'windows-create' { @{windows='create'} }
         'candidate-edit-create' { @{windows='edit'; candidate='create'} }

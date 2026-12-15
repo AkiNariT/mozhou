@@ -22,6 +22,7 @@ public partial class MainWindow
         ShelfPane.ForgetRequested += ForgetShelfBook;
         ShelfPane.LocateRequested += LocateShelfBook;
         ShelfPane.MaintenanceRequested += ShowMaintenance;
+        ShelfPane.ProtectionButton.Click += ShowProtectionClick;
     }
 
     private void InitializeBookshelf()
@@ -62,6 +63,8 @@ public partial class MainWindow
 
     private void DetachBookViews()
     {
+        ClearReferencePane();
+        EndDesk();
         // Collapsing the editor alone leaves its item sources, undo stacks and graph alive.
         _loading = _graphRefreshing = true;
         try

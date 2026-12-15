@@ -170,14 +170,22 @@ public sealed class SingleFileDocument
         CreateNew(destination, SnapshotFiles(), prepareSnapshot);
     }
 
-    private IEnumerable<KeyValuePair<string, byte[]>> SnapshotFiles()
+    internal void CopyCurrent(string path, HashSet<string> pictures, byte[] expected)
+        => CreateNew(path, SnapshotFiles(pictures, expected));
+
+    private IEnumerable<KeyValuePair<string, byte[]>> SnapshotFiles(HashSet<string>? pictures = null, byte[]? expected = null)
     {
         using var source = OpenValidated(false);
+        if (expected != null && !Matches(source, ProjectName, expected))
+            throw new ConflictException("独立备份前书稿已被其他程序修改。");
         using var rows = source.Prepare("SELECT name,length(content),content FROM files ORDER BY name");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (rows.Step())
         {
             var name = rows.Text(0, 960); ValidateName(name);
+            if (pictures != null && name != ProjectName && name != ChatName &&
+                !(name.StartsWith("assets/images/", StringComparison.Ordinal) && pictures.Contains(name["assets/images/".Length..])))
+                continue;
             if (!names.Add(name)) throw new InvalidDataException("小说容器包含重复文件名。");
             ValidateLength(name, rows.Integer(1));
             yield return new(name, HistoryStorage.Decode(name, rows.Blob(2, MaximumBytes(name))));

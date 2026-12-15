@@ -65,17 +65,73 @@ internal sealed partial class MainWindow
     private async Task ImportImages(IReadOnlyList<IStorageFile> files)
     {
         var entry = _entry;
-        if (!InBook || entry == null || files.Count == 0 || !await FlushAsync() || entry != _entry) return;
+        if (!InBook || entry == null || files.Count == 0 || _transition || !CanSwitch() ||
+            !await FlushAsync() || entry != _entry || !CanSwitch()) return;
         var paths = files.Select(file => file.TryGetLocalPath() ?? throw new InvalidDataException("请先把图片保存到本机。")).ToArray();
-        // No awaits between staging this batch and linking every image to this exact entry.
+        var store = _store;
         var look = _imageBar.ImportLook();
-        var images = _store.Images.ImportBatch(paths, ImagesCodec.Validate);
+        var images = await ImageJob("导入参考图", paths.Length, (token,progress) =>
+            ImagesCodec.ImportAsync(store.Images,paths,token,progress));
+        if (images == null || !ReferenceEquals(_store,store) || !_project.Entries.Contains(entry)) return;
         foreach (var image in images)
         {
             image.LookName = look.Look; image.Hairstyle = look.Hair; image.Outfit = look.Outfit;
         }
         entry.Images.AddRange(images);
         await SaveGallery(entry);
+    }
+
+    // Run() serializes toolbar commands, the transition guard blocks chapter changes
+    // and saving while the background importer owns the store's pending image set.
+    private async Task<T?> ImageJob<T>(string name,int count,Func<CancellationToken,Action<int>,Task<T>> start)
+        where T : class
+    {
+        using var cancel = new CancellationTokenSource();
+        bool finished=false;
+        var enabled=_body.IsEnabled;
+        Window? dialog=null;
+        var bar=new ProgressBar { Minimum=0,Maximum=count,IsIndeterminate=count==1 };
+        void Report(int n) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (!finished) bar.Value=n;
+        });
+        _body.IsEnabled=false;
+        _transition=true;
+        try
+        {
+            var operation=start(cancel.Token,Report);
+            if(await Task.WhenAny(operation,Task.Delay(250))!=operation)
+            {
+                dialog=Ui.Dialog(name,410,205);
+                var label=Ui.Label($"{name} · {count} 张");
+                void Stop()
+                {
+                    if (finished || operation.IsCompleted) return;
+                    label.Text="正在取消，请等待当前图片处理结束…";
+                    cancel.Cancel();
+                }
+                var stop=Ui.Button("取消",Stop);
+                stop.IsCancel=true;
+                dialog.Content=Ui.Column(label,bar,stop);
+                dialog.Closing+=(_,e)=>{ if(!finished) { e.Cancel=true; Stop(); } };
+                _=dialog.ShowDialog(this);
+            }
+            return await operation;
+        }
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested)
+        {
+            Status("已取消"+name);
+            return null;
+        }
+        finally
+        {
+            finished=true;
+            dialog?.Close();
+            _transition=false;
+            _body.IsEnabled=enabled;
+            // A preview may span a pending debounce tick that stopped during the transition.
+            if (InBook && _dirty && !_closing) _timer.Start();
+        }
     }
 
     private async Task SaveGallery(NovelEntry entry)
@@ -146,11 +202,14 @@ internal sealed partial class MainWindow
         await SaveGallery(entry);
     }
 
-    private Task ShowImage(EntryImage image)
+    private async Task ShowImage(EntryImage image)
     {
-        if (!InBook || _entry == null || !_entry.Images.Contains(image)) return Task.CompletedTask;
-        string path = _store.Images.ResolvePath(image);
-        var bitmap = ImagesCodec.Load(path, ImagesCodec.Preview);
+        if (!InBook || _entry == null || !_entry.Images.Contains(image) || _transition) return;
+        var store=_store;
+        var entry=_entry;
+        var bitmap=await ImageJob("载入参考图",1,(token,_)=>ImagesCodec.PreviewAsync(store.Images,image,token));
+        if(bitmap==null) return;
+        if(_entry!=entry || _store!=store || !entry.Images.Contains(image)) { bitmap.Dispose(); return; }
         var window = Ui.Dialog(string.IsNullOrWhiteSpace(image.Title) ? "参考图" : image.Title, 930, 700);
         window.MinWidth = 520; window.MinHeight = 340;
         var picture = new Image
@@ -198,9 +257,9 @@ internal sealed partial class MainWindow
             if (_imagePreview == window) { _imagePreview = null; _previewOwner = null; }
         };
         _imagePreview?.Close();
-        window.Show(this);
+        try { window.Show(this); }
+        catch { bitmap.Dispose(); throw; }
         _imagePreview = window;
         _previewOwner = _entry;
-        return Task.CompletedTask;
     }
 }

@@ -10,6 +10,41 @@ internal static class ImagesCodec
 {
     internal const int Thumbnail = 360, Preview = 2000;
     private const int MaximumPixels = 40_000_000;
+    // Thumbnail, preview and validation share the same budget. Some formats
+    // require a full 40-megapixel buffer before downsampling.
+    internal static readonly SemaphoreSlim Decoder = new(1,1);
+
+    private static async Task<T> Queue<T>(Func<T> work, CancellationToken token)
+    {
+        await Decoder.WaitAsync(token).ConfigureAwait(false);
+        try { return await Task.Run(work, token).ConfigureAwait(false); }
+        finally { Decoder.Release(); }
+    }
+
+    internal static Task<IReadOnlyList<EntryImage>> ImportAsync(ProjectImageStore store, IReadOnlyList<string> paths,
+        CancellationToken token, Action<int>? progress=null) => Queue(() =>
+    {
+        int count=0;
+        return store.ImportBatch(paths, path =>
+        {
+            token.ThrowIfCancellationRequested();
+            Validate(path);
+            progress?.Invoke(++count);
+            // The store can still roll back here. Once it publishes the whole
+            // batch, the caller must attach it even if a late cancel arrives.
+            token.ThrowIfCancellationRequested();
+        });
+    },token);
+
+    internal static Task<Bitmap> PreviewAsync(ProjectImageStore store,EntryImage image,CancellationToken token) =>
+        Queue(() =>
+        {
+            var path=store.ResolvePath(image);
+            token.ThrowIfCancellationRequested();
+            var bitmap=Load(path,Preview);
+            if(token.IsCancellationRequested) { bitmap.Dispose(); token.ThrowIfCancellationRequested(); }
+            return bitmap;
+        },token);
 
     internal static void Validate(string path)
     {

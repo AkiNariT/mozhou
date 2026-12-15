@@ -5,6 +5,7 @@ using Mozhou.Core;
 
 var tests = new (string Name, Action<string> Test)[]
 {
+    ("Desk references, calendar, shortcuts and copy-only export formatting", WritingAidChecks.Run),
     ("Unicode roundtrip, title rename, graph links", dir =>
     {
         var p = Fixture(); var store = new ProjectStore(dir); store.Save(p);
@@ -14,6 +15,37 @@ var tests = new (string Name, Action<string> Test)[]
         Equal(234.25, loaded.Entries[1].Y); Equal("乙", loaded.Relations.Single().ToId);
         loaded.Title = "改名后的小说"; var second = new ProjectStore(dir); second.Load(); second.Save(loaded);
         Equal("改名后的小说", new ProjectStore(dir).Load().Title);
+    }),
+    ("Chapter bin retains identity, workflow state and image bytes without exporting deleted prose", dir =>
+    {
+        var path = Path.Combine(dir,"chapter-bin.mozhou");
+        var p = ProjectContent.CreateDemo();
+        var entry = p.Entries[0];
+        entry.Content = "从未说出口的秘密";
+        entry.LinkedIds.Add("keep");
+        p.Entries.Add(new NovelEntry { Title="留存", Content="灯塔" });
+        using var s = new ProjectStore(path);
+        var png = Path.Combine(dir,"photo.png");
+        File.WriteAllBytes(png,Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP46mcOAAO2AXvHqDJsAAAAAElFTkSuQmCC"));
+        entry.Images.Add(s.Images.Import(png));
+        ChapterDesk.SetStatus(entry,2);
+        s.Save(p);
+        ChapterDesk.Recycle(p,entry.Id);
+        s.Save(p);
+        var output = Path.Combine(dir,"body.txt");
+        s.ExportText(output);
+        True(!File.ReadAllText(output).Contains(entry.Content),"deleted chapter exported");
+        var reloaded=s.Load();
+        True(!ProjectContent.BuildPrompt(reloaded,null,"秘密",true,null,true).Contains(entry.Content),"deleted chapter entered AI context");
+        reloaded.Entries.Last().Content="灯塔重新亮了";
+        ChapterDesk.Restore(reloaded,entry.Id);
+        s.Save(reloaded);
+        var again = s.Load();
+        Equal("灯塔重新亮了",again.Entries.Last().Content);
+        var restored=again.Entries[0];
+        Equal(entry.Id,restored.Id); Equal(2,ChapterDesk.Status(restored));
+        True(restored.LinkedIds.Contains("keep"),"unrelated link removed");
+        True(File.ReadAllBytes(png).SequenceEqual(File.ReadAllBytes(s.Images.ResolvePath(restored.Images.Single()))),"image changed");
     }),
     ("External writes refused, including same length and timestamp", dir =>
     {
@@ -237,9 +269,11 @@ var tests = new (string Name, Action<string> Test)[]
         True(ProjectContent.CreateEntry("character").Content.Contains("性格"), "missing character template");
     })
 };
+tests = tests.Concat(ProtectionChecks.Cases).ToArray();
 tests = tests.Concat(StatisticsChecks.Cases).ToArray();
 tests = tests.Concat(WritingChecks.Cases).ToArray();
 tests = tests.Concat(StoryChecks.Cases).ToArray();
+tests = tests.Concat(ContinuityChecks.Cases).ToArray();
 tests = tests.Concat(ChapterReviewChecks.Cases).ToArray();
 tests = tests.Concat(ExchangeChecks.Cases).Concat(TextToolsChecks.Cases).ToArray();
 tests = tests.Concat(ImageChecks.Cases).Concat(SingleFileDocumentChecks.Cases).Concat(DocumentProjectChecks.Cases).ToArray();

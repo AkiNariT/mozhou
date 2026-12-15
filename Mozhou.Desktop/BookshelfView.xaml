@@ -152,6 +152,7 @@
    <TextBlock Text="一本小说，一份 .mozhou 文档。保存在你选择的位置。" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center"/>
    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
     <Button x:Name="AppearanceButton" Content="外观与排版" Click="AppearanceClick" Style="{StaticResource Ghost}" Padding="10,4" FontSize="12"/>
+    <Button x:Name="ProtectionButton" Content="本机草稿与备份" Style="{StaticResource Ghost}" Padding="10,4" FontSize="12"/>
     <Button Content="版本与更新" Click="MaintenanceClick" Style="{StaticResource Ghost}" Padding="10,4" FontSize="12"/>
    </StackPanel>
   </Grid>

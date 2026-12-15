@@ -122,7 +122,13 @@ public partial class MainWindow
         {
             Flush();
             // Store retains the loaded model reference, including unsaved edits, and protects internal paths.
-            if (plain) _store.ExportText(dialog.FileName); else _store.ExportMarkdown(dialog.FileName);
+            if (ReviewExport() is not bool typeset) return;
+            var store = _store;
+            RunExchange("正在导出正文…", () =>
+            {
+                store.ExportReviewed(dialog.FileName,plain?"txt":"md",typeset,true);
+                return true;
+            });
             MessageBox.Show(this, "已导出到：\n" + dialog.FileName, "导出完成");
         }
         catch (Exception ex) { ShowError("导出失败", ex); }

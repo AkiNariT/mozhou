@@ -19,8 +19,10 @@ internal static class Program
         AppearanceChecks.Run(Check);
         StoryDesktopChecks.Run(Check);
         WriterAiChecks.Run(Check);
+        ContinuityWindowChecks.Run(Check);
         WritingDesktopChecks.Run(Check);
         ChapterDesktopChecks.Run(Check);
+        WorkspaceChecks.Run(Check);
         ExchangeDesktopChecks.Run(Check);
         TextToolsDesktopChecks.Run(Check);
         ApiDesktopChecks.Run(Check);
@@ -30,6 +32,13 @@ internal static class Program
         store.Save(p); p.Title = "newer"; store.Save(p);
         var window = new MainWindow(null);
         Invoke(window, "OpenFolder", dir);
+        var referenceButton=(Button?)window.FindName("ReferenceToggle");
+        Check(referenceButton!=null,"editor offers side-by-side references");
+        referenceButton!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var referenceBox=(TextBox)window.FindName("ReferenceText");
+        Check(referenceBox.IsReadOnly && referenceBox.Text.Contains("修复师") && !(bool)Field(window,"_dirty")!,
+            "side by side research displays real character details without editing the book");
+        referenceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         foreach (var invalid in new[] { "[null]", "null", "[{\"Role\":\"assistant\",\"Text\":null}]", "[{\"Role\":\"invalid\",\"Text\":\"x\"}]" })
         {
             File.WriteAllText(Path.Combine(dir, "assistant-chat.json"), invalid);

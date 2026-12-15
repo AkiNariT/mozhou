@@ -65,7 +65,8 @@ public partial class MainWindow
             if (replace && MessageBox.Show(this, $"确定要替换已有的文件吗？\n{path}", "替换导出文件",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             var store = _store;
-            RunExchange("正在导出正文…", () => { store.ExportPublication(path, replace); return true; });
+            if (ReviewExport() is not bool typeset) return;
+            RunExchange("正在导出正文…", () => { store.ExportReviewed(path,extension[1..],typeset,replace); return true; });
             SetSaveStatus("已导出 " + Path.GetFileName(path), false);
         }
         catch (Exception ex) { ShowError("导出失败", ex); }

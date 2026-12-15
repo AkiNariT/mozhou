@@ -13,6 +13,7 @@ internal sealed partial class MainWindow
     private Task<bool>? _write;
     private void WireAutosave()
     {
+        _draftClock.Tick+=PreserveDraft;
         _timer.Tick+=async (_,_) =>
         {
             _timer.Stop();
@@ -25,6 +26,7 @@ internal sealed partial class MainWindow
         if(!InBook) return;
         _revision++; _dirty=true;
         _timer.Stop(); _timer.Start();
+        if (!_draftClock.IsEnabled) _draftClock.Start();
         Status("有修改，等待保存…");
         UpdateStats(false);
     }
@@ -54,13 +56,14 @@ internal sealed partial class MainWindow
             if(revision==_revision)
             {
                 book.UpdatedAt=copy.UpdatedAt; _dirty=false;
-                Status($"已保存  ·  {DateTime.Now:HH:mm:ss}");
+                ProtectedSave();
                 Populate(_entry?.Id,true); UpdateStats();
             }
             return true;
         }
         catch(Exception e)
         {
+            if (InBook && _dirty && _store.Protection is { } guard) _ = guard.CheckpointAsync(_project);
             Status("保存失败，请先另存副本或导出正文。"+e.Message);
             return false;
         }
@@ -83,7 +86,7 @@ internal sealed partial class MainWindow
     private async Task ManualSave()
     {
         if (!await FlushAsync()) await Message(this, _status.Text??"保存未完成。");
-        else { Status($"已保存  ·  {DateTime.Now:HH:mm:ss}"); UpdateStats(); }
+        else { ProtectedSave(); UpdateStats(); }
     }
     private async Task<bool> CommitToolProject(NovelProject candidate,string status)
     {
@@ -141,9 +144,11 @@ internal sealed partial class MainWindow
     }
     private void Detach()
     {
+        _draftClock.Stop();
         _timer.Stop();
         if(!InBook) return;
-        ResetAssistant(); ResetTools();
+        EndDesk();
+        ClearReferencePane(); ResetAssistant(); ResetTools();
         var old=_store;
         _store=null!; _project=new(); _dirty=false;
         _populating=true;
@@ -157,9 +162,11 @@ internal sealed partial class MainWindow
         _shelfRead?.Cancel();
         Detach();
         _store=store; _project=project; _section="chapter"; _revision=0;
+        _chapters=new ChapterDesk(DataRoot,store.Location,project);
         _focus=_chatVisible=_meta.IsExpanded=false;
         _library.IsVisible=false; _workspace.IsVisible=true;
         OpenWritingLedger(); RefreshBook(); LoadAssistant(); Status("已打开本地书稿");
+        OfferRecovery(store);
         Remember();
     }
     private async Task BackToShelf()

@@ -1,10 +1,10 @@
-# 墨舟 Mozhou v0.9.1
+# 墨舟 Mozhou 1.0.0 Preview 2
 
 <img src="Mozhou.Desktop/Assets/Mozhou.png" width="96" height="96" alt="墨舟朱砂折带图标">
 
 墨舟是一款本地小说写作工具。你可以在同一个工作台写正文、整理人设和世界观、安排剧情、核对旧稿。离线也能写作，AI 功能按需启用。
 
-本分支包含 **Mac 1.0.0 Preview 1** 和 Windows v0.9.1。两端共用书稿格式，继续编辑旧稿前请先备份。Mac 测试包按 Apple 芯片和 Intel 两种架构提供，见 [Mac 版说明](docs/mac-preview.md)。下方的 EXE 和 Windows ZIP 仅用于 Windows。
+本分支包含 **Windows 与 Mac 1.0.0 Preview 2**，共用书稿格式。请先备份旧稿，阅读[新版写作与恢复说明](docs/writing-preview.md)。Mac 提供 Apple 芯片、Intel 两种测试包，见 [Mac 版说明](docs/mac-preview.md)。下方下载链接为此前发布的 Windows v0.9.1，未包含本分支的新功能。
 
 ## v0.9.1 修复与优化
 

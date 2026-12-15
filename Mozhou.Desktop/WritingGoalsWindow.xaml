@@ -51,7 +51,10 @@
    <TextBlock x:Name="MonthCount" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
   </DockPanel>
   <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-   <StackPanel x:Name="DailyRows"/>
+   <StackPanel>
+    <UniformGrid x:Name="CalendarDays" Columns="7" Margin="0,0,6,10"/>
+    <StackPanel x:Name="DailyRows"/>
+   </StackPanel>
   </ScrollViewer>
   <TextBlock Grid.Row="4" Margin="0,13,0,13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" LineHeight="19" FontSize="12"
     Text="按本机日期统计正文净增，含粘贴、扣除删字。批量替换、历史恢复和 AI 直接追加不计入。记录按本机书稿路径保存，移动或另存后单独统计。目标设为 0 可关闭。"/>

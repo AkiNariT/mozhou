@@ -73,12 +73,15 @@ internal sealed partial class MainWindow : Window
         _gallery=BuildGallery();
         _goal=Button("今日净增", () => Run(OpenGoals));
         _zen=Button("专注", ToggleFocus);
-        _chatToggle=Button("写作搭档", () => { _chatVisible=!_chatVisible; Reflow(); });
+        _chatToggle=Button("写作搭档", () => { _referenceOpen=false; _chatVisible=!_chatVisible; Reflow(); });
+        _referenceToggle=Button("资料对照",ToggleReference);
+        _referencePane=BuildReferencePane();
+        _chapterHost=BuildChapterBar();
         _top=BuildToolbar();
-        _desk=Layout("*","264,*,0",(_navigation,0,0),(BuildPaper(),0,1),(_assistant,0,2));
+        _desk=Layout("*","264,*,0",(_navigation,0,0),(BuildPaper(),0,1),(_assistant,0,2),(_referencePane,0,2));
         var footer=Layout("*","*,Auto,Auto",(_status,0,0),(_counts,0,1),(_goal,0,2));
         footer.Margin=new(16,5); footer.ColumnSpacing=16;
-        _workspace=Layout("Auto,*,Auto","*",(_top,0,0),(_desk,1,0),(footer,2,0));
+        _workspace=Layout("Auto,Auto,*,Auto","*",(_top,0,0),(_chapterHost,1,0),(_desk,2,0),(footer,3,0));
         _body.Children.Add(_library);
         _body.Children.Add(_workspace);
         _workspace.IsVisible=false;
@@ -86,6 +89,7 @@ internal sealed partial class MainWindow : Window
         LoadPreferences();
         WireAutosave();
         WireEditing();
+        InstallWritingAids();
         Closing += ClosingBook;
         Closed += (_,_) => { _closed = true; _timer.Stop(); _shelfRead?.Cancel(); Detach(); };
         Opened += (_,_) => _ = RefreshLibrary();
@@ -96,6 +100,7 @@ internal sealed partial class MainWindow : Window
     private void Shortcuts(object? sender, KeyEventArgs e)
     {
         if(_running || _closing || e.Handled) return;
+        if (RunWritingShortcut(e)) { e.Handled=true; return; }
         if (e.Key==Key.Escape && _focus) { ToggleFocus(); e.Handled=true; return; }
         if ((e.KeyModifiers & (KeyModifiers.Meta | KeyModifiers.Control))==0) return;
         bool shift=e.KeyModifiers.HasFlag(KeyModifiers.Shift);
@@ -161,14 +166,15 @@ internal sealed partial class MainWindow : Window
             ("导入 Word / EPUB…",ImportBook),("导出 Word…",()=>Export("docx")),("导出 EPUB…",()=>Export("epub")),
             ("导出纯文本…",()=>Export("txt")),("导出 Markdown…",()=>Export("md")),("打包备份 ZIP…",()=>Export("zip")),
             ("对比章节历史…",OpenComparison),("恢复历史版本…",()=>Restore(true)),("恢复上一次保存…",()=>Restore(false)),
-            ("使用说明",Help),("版本与更新",Updates));
+            ("本机草稿与备份…",ShowProtection),("使用说明",Help),("版本与更新",Updates));
         var tools=MenuFor("创作工具",("全书查找…",()=>OpenSearch(false)),("查找并替换…",()=>OpenSearch(true)),
             ("撤销上次批量替换",UndoReplacement),("敏感词与错别字…",OpenProofread),("人物出场统计…",OpenCharacterStats),
             ("对比章节历史…",OpenComparison),("人物关系网…",OpenGraph),("剧情时间线…",()=>OpenPlanner(false)),
             ("伏笔与回收…",()=>OpenPlanner(true)),("写作目标与统计…",OpenGoals),("外观与排版…",Appearance),
+            ("剧情核对与摘要…",OpenContinuity),("打字机模式 · 开 / 关",ToggleTypewriter),("自定义快捷键…",ShortcutDialog),
             ("保存选文为长期记忆",RememberSelection),("提取人物与设定…",ExtractFacts),("模型与 API 设置…",OpenApiSettings));
         var left=Row(Command("‹  书架",BackToShelf),file,tools);
-        var right=Row(Command("保存",ManualSave),_zen,_chatToggle);
+        var right=Row(Command("保存",ManualSave),_zen,_referenceToggle,_chatToggle);
         _bookTitle.HorizontalAlignment=HorizontalAlignment.Center;
         var bar=Layout("*","Auto,*,Auto",(left,0,0),(_bookTitle,0,1),(right,0,2));
         bar.Margin=new(14,10); bar.ColumnSpacing=14;
@@ -231,7 +237,11 @@ internal sealed partial class MainWindow : Window
         bool showChat=_chatVisible && !_focus;
         _navigation.IsVisible=!_focus; _assistant.IsVisible=showChat;
         _desk.ColumnDefinitions[0].Width=new GridLength(_focus?0:264);
-        _desk.ColumnDefinitions[2].Width=new GridLength(showChat?340:0);
+        _chapterHost.IsVisible=!_focus;
+        _referenceToggle.IsVisible=!_focus;
+        _referenceToggle.Content=_referenceOpen?"收起资料":"资料对照";
+        _referencePane.IsVisible=_referenceOpen&&!_focus&&!showChat;
+        _desk.ColumnDefinitions[2].Width=new GridLength(showChat||_referencePane.IsVisible?340:0);
         _chatToggle.IsVisible=!_focus;
         _zen.Content=_focus?"退出专注":"专注";
         _chatToggle.Content=showChat?"收起搭档":"写作搭档";

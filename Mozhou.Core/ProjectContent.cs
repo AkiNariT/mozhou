@@ -49,6 +49,7 @@ public static class ProjectContent
         IEnumerable<(bool IsUser, string Text)>? recentMessages, bool includeRecall)
     {
         ArgumentNullException.ThrowIfNull(project);
+        if (current?.Kind == ChapterDesk.Bin) current = null;
         const int maximum = 24000;
         const string notice = "\n【上下文已截断：部分资料未发送，请缩短当前条目或请求范围。】";
         var task = Cut(instruction ?? "", MaxInstruction);

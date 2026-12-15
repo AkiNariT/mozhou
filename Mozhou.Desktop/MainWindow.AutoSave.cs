@@ -46,7 +46,7 @@ public partial class MainWindow
             {
                 _project.UpdatedAt = save.Snapshot.UpdatedAt;
                 _dirty = false;
-                SetSaveStatus($"● 已保存到本地 · {DateTime.Now:HH:mm:ss}", false);
+                ProtectedSave($"● 已保存到本地 · {DateTime.Now:HH:mm:ss}");
                 RefreshAfterSave();
             }
             return true;
@@ -56,6 +56,7 @@ public partial class MainWindow
 
     private bool SaveFailed(Exception error)
     {
+        if (_dirty && _store?.Protection is { } guard) _ = guard.CheckpointAsync(_project);
         SetSaveStatus(error is ConflictException
             ? "保存暂停：文件已被修改。请先另存副本，若原文件已被替换，请导出正文。"
             : "保存失败：" + error.Message, true);

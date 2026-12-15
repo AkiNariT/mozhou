@@ -19,7 +19,7 @@ dotnet publish Mozhou.Mac -c Release -r "$rid" --self-contained true \
   --source https://api.nuget.org/v3/index.json -p:RuntimeFrameworkVersion=8.0.34 \
   -p:DebugType=None -p:DebugSymbols=false -p:CopyOutputSymbolsToPublishDirectory=false -o "$scratch/publish"
 python3 packaging/package-mac.py --payload "$scratch/publish" --rid "$rid" --out "$out" --sign
-archive="$out/Mozhou-1.0.0-preview.1-$rid.zip"
+archive="$out/Mozhou-1.0.0-preview.2-$rid.zip"
 ditto -x -k "$archive" "$scratch/unpacked"
 app="$scratch/unpacked/Mozhou.app"
 plutil -lint "$app/Contents/Info.plist"

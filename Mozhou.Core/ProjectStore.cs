@@ -144,6 +144,7 @@ public sealed partial class ProjectStore : IDisposable
         // A completed task or closed dialog can still reference this store for a while.
         _project = null;
         _baseline = null;
+        _encodedChapters = null;
         _chatBaseline = null;
         lock (_previews) _previews.Clear();
         if (IsDocument) Images.DisposeDocumentCache();
@@ -165,6 +166,13 @@ public sealed partial class ProjectStore : IDisposable
 
     public void Save(NovelProject project)
     {
+        SaveCore(project);
+        Protection?.ClearDraft();
+        Protection?.Backup(this, project);
+    }
+
+    private void SaveCore(NovelProject project)
+    {
         ThrowIfDisposed(); Validate(project, upgradeFormat: true);
         if (IsDocument) { SaveDocument(project); return; }
         Directory.CreateDirectory(Folder);
@@ -173,7 +181,7 @@ public sealed partial class ProjectStore : IDisposable
         EnsureUnchanged(previous);
         // _baseline 仅在成功加载、保存或恢复后更新；逐字节检查已确认旧稿与已验证的基线一致。
         project.UpdatedAt = DateTimeOffset.Now;
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(project, JsonOptions);
+        var bytes = SerializeManuscript(project);
         var temporary = WriteTemporary(FilePath, bytes);
         try
         {
@@ -189,8 +197,11 @@ public sealed partial class ProjectStore : IDisposable
     public void SaveSnapshot(NovelProject snapshot, NovelProject live)
     {
         ArgumentNullException.ThrowIfNull(live);
-        Save(snapshot);
+        SaveCore(snapshot);
         _project = live;
+        // The editor knows whether more input arrived while this write ran.
+        // It clears the session draft only when this is still the latest revision.
+        Protection?.Backup(this, snapshot);
     }
 
     public IReadOnlyList<string> ListHistory()
@@ -293,7 +304,7 @@ public sealed partial class ProjectStore : IDisposable
         if (_baseline == null && File.Exists(Location))
             throw new ConflictException("现有小说文档尚未成功读取，未覆盖原文件。");
         project.UpdatedAt = DateTimeOffset.Now;
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(project, JsonOptions);
+        var bytes = SerializeManuscript(project);
         var pending = Images.PendingFiles();
         if (_baseline == null)
         {
@@ -401,10 +412,10 @@ public sealed partial class ProjectStore : IDisposable
     public void ExportMarkdown(string destination) => Export(destination, true);
     public void ExportText(string destination) => Export(destination, false);
 
-    private void Export(string destination, bool markdown)
+    private void Export(string destination, bool markdown, NovelProject? prepared = null, bool overwrite = true)
     {
         ThrowIfDisposed();
-        var project = _project ?? Load();
+        var project = prepared ?? _project ?? Load();
         var text = new StringBuilder().AppendLine(markdown ? "# " + project.Title : project.Title).AppendLine();
         string? lastGroup = null;
         foreach (var entry in project.Entries.Where(e => e.Kind == "chapter"))
@@ -416,7 +427,7 @@ public sealed partial class ProjectStore : IDisposable
         }
         var path = ValidateDestination(destination);
         var temporary = WriteTemporary(path, Encoding.UTF8.GetBytes(text.ToString()));
-        try { File.Move(temporary, path, true); }
+        try { File.Move(temporary, path, overwrite); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 

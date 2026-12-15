@@ -67,6 +67,19 @@ public partial class WritingGoalsWindow : Window
         MonthCount.Text = $"净增 {days.Sum(totals.Net):N0} 字  ·  正增长 {days.Count(d => totals.Net(d)>0)} 天";
         double scale = Math.Max(1, days.Max(d => Math.Abs((double)totals.Net(d))));
         DailyRows.Children.Clear();
+        CalendarDays.Children.Clear();
+        foreach(var header in "一二三四五六日")
+            CalendarDays.Children.Add(new TextBlock {Text=header.ToString(), HorizontalAlignment=HorizontalAlignment.Center, Margin=new Thickness(2)});
+        var calendar=WritingAids.Calendar(totals,month,today);
+        for(int i=0;i<calendar[0].Column;i++) CalendarDays.Children.Add(new Border());
+        foreach(var day in calendar)
+        {
+            var label=new TextBlock {Text=day.Caption,FontSize=12, TextTrimming=TextTrimming.CharacterEllipsis,
+                FontWeight=day.Date==today?FontWeights.Bold:FontWeights.Normal,TextAlignment=TextAlignment.Center};
+            CalendarDays.Children.Add(new Border { ToolTip=day.Detail,Margin=new Thickness(2),Padding=new Thickness(2,6,2,6),
+                CornerRadius=new CornerRadius(4),Child=label,Opacity=day.Future ? .42 : 1,
+                Background=(Brush)new BrushConverter().ConvertFromString(day.Color)! });
+        }
         foreach (var date in days)
         {
             var net = totals.Net(date);

@@ -127,7 +127,7 @@ internal sealed partial class MainWindow
         }
         var location=Button("本机资料",()=>{Directory.CreateDirectory(DataRoot);Reveal(DataRoot);});
         var line=Row(check,Button("打开发布页",()=>Reveal(page)),location,Button("关闭",()=>win.Close()));
-        win.Content=Column(Label("墨舟   1.0.0 Preview 1",23,true),Label("Mac 版  ·  与 Windows 共用 .mozhou 书稿"),
+        win.Content=Column(Label("墨舟   1.0.0 Preview 2",23,true),Label("Mac 版  ·  与 Windows 共用 .mozhou 书稿"),
             result,new TextBox { Text=DataRoot, IsReadOnly=true, TextWrapping=TextWrapping.Wrap },line);
         await win.ShowDialog(this);
     }

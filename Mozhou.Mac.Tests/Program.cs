@@ -41,9 +41,12 @@ internal static partial class Program
                 .SetupWithoutStarting();
             Console.WriteLine($"{System.Runtime.InteropServices.RuntimeInformation.OSDescription} {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture} · .NET {Environment.Version}");
             MainChecks(root);
+            WorkspaceChecks(root);
+            SustainedTyping(root);
             TestTools();
             GraphImageTests();
             AiChecks(root);
+            ContinuityChecks();
             Console.WriteLine($"All {_passed} checks passed.");
             return 0;
         }
@@ -94,6 +97,16 @@ internal static partial class Program
         Check(Get<ListBox>("_entries").ItemCount==2 && !Get<Control>("_assistant").IsVisible,"按分类加载章节，初始收起助手");
         Check(new BookshelfStore(root).Read().Single().Folder==file,"书架使用真实路径");
         Snapshot(ui,"editor");
+        var reference=ui.GetLogicalDescendants().OfType<Button>().FirstOrDefault(b=>b.Content as string=="资料对照");
+        Check(reference!=null,"写作区提供资料对照入口");
+        void ClickReference()=>reference!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        ClickReference();
+        var referenceText=ui.GetLogicalDescendants().OfType<TextBox>().Single(b=>b.Name=="ReferenceText");
+        Check(referenceText.IsReadOnly && referenceText.IsEffectivelyVisible &&
+              referenceText.Text!.Contains("修复师") && editor.Text==original.Content,"双栏只读人设，与正文互不干扰");
+        Snapshot(ui,"reference");
+        ClickReference();
+        Check(!referenceText.IsEffectivelyVisible && !Get<bool>("_dirty"),"关闭对照不改稿");
         ui.Width=980; ui.Height=650;
         Get<Button>("_chatToggle").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Snapshot(ui,"narrow");

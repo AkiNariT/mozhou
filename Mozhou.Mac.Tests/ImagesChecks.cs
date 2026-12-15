@@ -99,7 +99,27 @@ internal static partial class Program
                 try { store.Images.ImportBatch([png, bad], ImagesCodec.Validate); }
                 catch (InvalidDataException) { rejected = true; }
                 Check(rejected && store.Images.EnumerateFiles().Count == 0, "One unreadable image rolls back the whole batch");
-                var imported = store.Images.ImportBatch([png, jpeg, bmp, gif], ImagesCodec.Validate);
+                using var stop = new CancellationTokenSource();
+                var uiThread = Environment.CurrentManagedThreadId;
+                var workerThread = -1;
+                var cancelled = ImagesCodec.ImportAsync(store.Images, [png,jpeg], stop.Token, _ =>
+                {
+                    workerThread = Environment.CurrentManagedThreadId;
+                    stop.Cancel();
+                });
+                try { Wait(cancelled); } catch (OperationCanceledException) { }
+                Check(cancelled.IsCanceled && workerThread != uiThread && store.Images.EnumerateFiles().Count == 0,
+                    "Cancelling a background image import rolls back the staged images");
+                var broken = ImagesCodec.ImportAsync(store.Images, [png,bad], CancellationToken.None);
+                try { Wait(broken); } catch (InvalidDataException) { }
+                Check(broken.IsFaulted && store.Images.EnumerateFiles().Count == 0, "Background imports retain atomic validation");
+                var batch = ImagesCodec.ImportAsync(store.Images, [png,jpeg,bmp,gif], CancellationToken.None);
+                Wait(batch);
+                var imported = batch.Result;
+                var preview = ImagesCodec.PreviewAsync(store.Images, imported[0], CancellationToken.None);
+                Wait(preview);
+                using (var loaded=preview.Result)
+                    Check(loaded.PixelSize==new PixelSize(480,240),"Full previews load via the shared decoder queue");
                 Check(imported.Count == 4, "PNG, JPEG, BMP and GIF decode from staged files");
                 imported[0].LookName = "初登场"; imported[0].Hairstyle = "短发"; imported[0].Outfit = "风衣";
                 people[0].Images.AddRange(imported);

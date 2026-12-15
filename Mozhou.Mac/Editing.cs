@@ -46,7 +46,7 @@ internal sealed partial class MainWindow
     private void Section(string key)
     {
         if(!InBook || !Sections.ContainsKey(key)) return;
-        _section=key; ResetFilter(); Populate(null);
+        _section=key; ResetFilter(); Populate(_chapters?.Last(key));
     }
     private void ResetFilter()
     {
@@ -61,7 +61,7 @@ internal sealed partial class MainWindow
         _bookTitle.Text=_project.Title;
         ToolTip.SetTip(_bookTitle,_store.Location);
         ResetFilter();
-        Populate(_entry?.Id);
+        Populate(_entry?.Id ?? _chapters?.Last(_section));
     }
     private void Populate(string? id, bool keepEditor=false)
     {
@@ -81,11 +81,13 @@ internal sealed partial class MainWindow
         try { _entries.ItemsSource=items; _entries.SelectedItem=selected; }
         finally{_populating=false;}
         if(!keepEditor) Display(selected);
+        else RefreshChapterBar();
         if(selected!=null && !keepEditor) _entries.ScrollIntoView(selected);
     }
     private void Display(NovelEntry? entry)
     {
         bool change=entry!=_entry;
+        if(change) CaptureDesk();
         _entry=entry;
         _populating=true;
         try
@@ -104,7 +106,10 @@ internal sealed partial class MainWindow
             _sheet.IsVisible=entry!=null; _empty.IsVisible=entry==null;
         }
         finally{_populating=false;}
+        if(change) RestoreDeskView();
+        RefreshChapterBar();
         RefreshGallery(); UpdateStats(); Reflow();
+        RefreshReferencePane();
     }
     private void Navigate(NovelEntry entry,int start=0,int length=0)
     {
@@ -165,8 +170,16 @@ internal sealed partial class MainWindow
     private async Task DeleteEntry()
     {
         if(_entry is not { } item || !CanSwitch() || !await FlushAsync()) return;
-        if(!await Confirm(this,$"删除「{item.Title}」及关联关系？可从保存历史恢复。")) return;
+        if(!await Confirm(this,item.Kind=="chapter"
+            ? $"把「{item.Title}」移到回收站？正文、参考图与章节状态仍会保存在书稿中，可单独恢复。"
+            : $"删除「{item.Title}」及关联关系？可从保存历史恢复。")) return;
         var draft=_project.CreateSaveSnapshot();
+        if(item.Kind=="chapter")
+        {
+            ChapterDesk.Recycle(draft,item.Id);
+            await CommitToolProject(draft,"章节已移入回收站");
+            return;
+        }
         draft.Entries.RemoveAll(e=>e.Id==item.Id);
         draft.Relations.RemoveAll(r=>r.FromId==item.Id || r.ToId==item.Id);
         foreach(var other in draft.Entries) other.LinkedIds.RemoveAll(id=>id==item.Id);

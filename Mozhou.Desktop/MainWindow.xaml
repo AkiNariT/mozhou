@@ -2,7 +2,7 @@
  Style="{StaticResource {x:Type Window}}" Title="墨舟 · 小说工作台" Icon="pack://application:,,,/Mozhou;component/Assets/Mozhou.ico" Width="1480" Height="920" MinWidth="1180" MinHeight="720" WindowStartupLocation="CenterScreen" Closing="WindowClosing">
  <Grid>
  <Grid x:Name="EditorShell" Visibility="Collapsed">
-  <Grid.RowDefinitions><RowDefinition Height="78"/><RowDefinition Height="*"/><RowDefinition Height="30"/></Grid.RowDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="64"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="30"/></Grid.RowDefinitions>
   <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
    <Grid Margin="25,0,22,0">
     <Grid.ColumnDefinitions><ColumnDefinition Width="145"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -30,6 +30,7 @@
        <MenuItem Header="章节历史对比…" Click="CompareChaptersClick" ToolTip="只读比较任意两个版本"/>
        <MenuItem Header="打包备份 ZIP" Click="BackupClick"/><MenuItem Header="恢复上一次保存" Click="RestoreClick"/>
        <MenuItem Header="恢复历史版本…" Click="RestoreHistoryClick" ToolTip="按归档时间选择旧稿，恢复前的稿件仍会保留"/>
+       <MenuItem Header="本机草稿与备份…" Click="ShowProtectionClick"/>
        <Separator/><MenuItem Header="版本与更新" Click="MaintenanceClick"/>
       </ContextMenu></Button.ContextMenu>
      </Button>
@@ -42,24 +43,29 @@
        <MenuItem Header="章节历史对比…" Click="CompareChaptersClick"/>
        <Separator/>
        <MenuItem Header="写作目标与每日统计…" Click="GoalsClick"/>
+       <MenuItem x:Name="TypewriterMenu" Header="打字机模式" Click="ToggleTypewriter" IsCheckable="True"/>
+       <MenuItem Header="自定义快捷键…" Click="ShortcutClick"/>
        <MenuItem Header="外观与排版…" Click="AppearanceClick"/>
        <Separator/>
        <MenuItem Header="剧情时间线…" Click="TimelineClick"/>
        <MenuItem Header="伏笔与回收…" Click="ForeshadowClick"/>
        <Separator/>
        <MenuItem Header="模型与 API 设置…" Click="ApiSettingsClick"/>
+       <MenuItem Header="剧情核对与摘要…" Click="ContinuityClick"/>
        <MenuItem Header="AI 提取人物与设定…" Click="ExtractFactsClick"/>
        <MenuItem Header="选中文字存为记忆…" Click="RememberSelectionClick"/>
        <MenuItem Header="查看长期记忆" Tag="memory" Click="OpenMemoryClick"/>
       </ContextMenu></Button.ContextMenu>
      </Button>
      <Border Width="1" Height="18" Background="{StaticResource Line}" Margin="12,0"/>
+     <Button x:Name="ReferenceToggle" Content="资料对照" Click="ToggleReference" Style="{StaticResource Ghost}" Padding="9,6"/>
      <Button x:Name="FocusButton" Content="专注写作" Click="FocusClick" Margin="3,0,0,0" Background="Transparent" FontSize="12"/>
     </StackPanel>
    </Grid>
   </Border>
 
-  <Grid Grid.Row="1">
+  <ContentControl Grid.Row="1" x:Name="ChapterHost" HorizontalContentAlignment="Stretch"/>
+  <Grid Grid.Row="2">
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavColumn" Width="154"/><ColumnDefinition x:Name="ListColumn" Width="216"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="AssistantColumn" Width="316"/></Grid.ColumnDefinitions>
    <Border x:Name="NavigationPane" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
     <DockPanel>
@@ -131,14 +137,14 @@
    </Border>
 
    <Grid Grid.Column="2" x:Name="WorkspacePane" Background="{StaticResource Surface}">
-    <Grid x:Name="EditorPane" Margin="25,24,25,16" MaxWidth="900">
+    <Grid x:Name="EditorPane" Margin="25,14,25,12" MaxWidth="900">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid Margin="3,0,0,20"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock x:Name="EditorBreadcrumb" FontSize="11" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
       <Button Grid.Column="1" Content="删除条目" Style="{StaticResource Ghost}" Click="DeleteEntryClick" FontSize="11" Padding="7,3" MinHeight="24" Margin="12,0,0,0"/>
      </Grid>
      <Border Grid.Row="1" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,1" MaxWidth="840">
-      <Grid x:Name="EditorPaper" Margin="32,33,32,22">
+      <Grid x:Name="EditorPaper" Margin="32,21,32,14">
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <ScrollViewer x:Name="EditorMetadata" MaxHeight="280" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
@@ -183,21 +189,30 @@
     <StackPanel x:Name="EmptyPane" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="30"><Border Height="2" Width="30" HorizontalAlignment="Center" Background="{StaticResource Accent}" Margin="0,0,0,24"/><TextBlock Text="故事，从这里开始。" FontFamily="{StaticResource DisplayFont}" FontSize="27" Margin="0,0,0,16"/><TextBlock Text="写下一个人物，或第一段文字。" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" FontSize="12"/><Button Content="新建条目" Click="AddEntryClick" Style="{StaticResource Primary}" Margin="50,24"/></StackPanel>
    </Grid>
 
+   <Border Grid.Column="3" x:Name="ReferencePane" Visibility="Collapsed" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Padding="16,20">
+    <Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <TextBlock Text="资料对照 · 只读" FontFamily="{StaticResource DisplayFont}" FontSize="19" Margin="0,0,0,14"/>
+     <TextBox Grid.Row="1" x:Name="ReferenceSearch" ToolTip="查找标题、分类或标签" AutomationProperties.Name="筛选对照资料" TextChanged="FilterReference"/>
+     <ComboBox Grid.Row="2" x:Name="ReferenceSource" DisplayMemberPath="Label" Margin="0,10" AutomationProperties.Name="对照条目" SelectionChanged="PickReference"/>
+     <TextBox Grid.Row="3" x:Name="ReferenceText" IsReadOnly="True" IsUndoEnabled="False" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" TextBlock.LineHeight="26" FontSize="15" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Top"/>
+    </Grid>
+   </Border>
    <Border Grid.Column="3" x:Name="AssistantPane" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0">
-    <Grid Margin="21,28,21,18">
+    <Grid Margin="21,16,21,12">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel><TextBlock Text="创作搭档" FontFamily="{StaticResource DisplayFont}" FontSize="20"/><TextBlock x:Name="ProviderCaption" Text="Codex · 共用现有账号额度" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/></StackPanel>
       <Button Grid.Column="1" Click="ApiSettingsClick" Style="{StaticResource Ghost}" Padding="7" VerticalAlignment="Top" ToolTip="模型与 API 设置" AutomationProperties.Name="模型与 API 设置"><Path Style="{StaticResource Icon}" Data="{StaticResource SettingsIcon}"/></Button>
      </Grid>
-     <StackPanel Grid.Row="1" Margin="0,14,0,0">
+     <StackPanel Grid.Row="1" Margin="0,8,0,0">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <TextBlock x:Name="ConnectionStatus" Text="● 尚未连接" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center"/>
        <Button Grid.Column="1" x:Name="ConnectButton" Content="连接 Codex" Click="ConnectClick" Padding="9,5" MinHeight="28" FontSize="11" Background="Transparent"/>
       </Grid>
       <ComboBox x:Name="ModelPicker" Margin="0,10,0,0" DisplayMemberPath="DisplayName" SelectedValuePath="Id" IsEnabled="False" ToolTip="账号实际可用模型" FontSize="12"/>
      </StackPanel>
-     <StackPanel Grid.Row="2" Margin="0,12,0,0">
+     <StackPanel Grid.Row="2" Margin="0,7,0,0">
       <CheckBox x:Name="IncludeSettings" Content="附带人物、大纲与世界观" FontSize="11" IsChecked="True"/>
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <CheckBox x:Name="IncludeRecall" Content="检索全书与长期记忆" FontSize="11" IsChecked="False" ToolTip="检索其他章节与长期记忆。勾选附带设定时也检索设定和剧情资料。发送前可查看上下文。"/>
@@ -207,9 +222,9 @@
        <TextBlock Text="包含当前条目" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center"/>
        <Button Grid.Column="1" Content="查看上下文" Click="ContextClick" Style="{StaticResource Ghost}" Padding="0,4" MinHeight="24" FontSize="11"/>
       </Grid>
-      <Border Height="1" Background="{StaticResource Line}" Margin="0,15,0,0"/>
+      <Border Height="1" Background="{StaticResource Line}" Margin="0,9,0,0"/>
      </StackPanel>
-     <ScrollViewer x:Name="ChatScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12,0,8">
+     <ScrollViewer x:Name="ChatScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,4">
       <StackPanel x:Name="ChatMessages">
        <StackPanel Margin="2,8,2,12">
         <Border Height="1" Width="30" Background="{StaticResource Accent}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
@@ -244,7 +259,7 @@
    </Border>
   </Grid>
 
-  <Border Grid.Row="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+  <Border Grid.Row="3" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
    <Grid Margin="24,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <TextBlock x:Name="SaveStatus" Text="正在打开小说…" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
     <Button Grid.Column="1" Content="定位小说文件 ↗" Click="RevealProjectClick" Style="{StaticResource Ghost}" FontSize="11" MinHeight="22" Padding="0,2" ToolTip="{Binding Text, ElementName=PathStatus}"/>

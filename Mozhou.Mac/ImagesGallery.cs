@@ -27,7 +27,6 @@ internal sealed class ImagesGallery : UserControl
     private bool _expanded, _settingFilters, _queued;
     private CancellationTokenSource? _loadScope;
     private bool Character => _entry?.Kind == "character";
-    private static readonly SemaphoreSlim Decoder = new(1, 1);
 
     internal event Action? Add;
     internal event Action<EntryImage>? Preview, EditLook, Remove;
@@ -238,7 +237,7 @@ internal sealed class ImagesGallery : UserControl
         async Task LoadPixels(CancellationToken cancellation)
         {
             bool Current() => _visible.TryGetValue(index, out var item) && item.Card == body;
-            try { await Decoder.WaitAsync(cancellation); }
+            try { await ImagesCodec.Decoder.WaitAsync(cancellation); }
             catch (OperationCanceledException) { return; }
             try
             {
@@ -255,7 +254,7 @@ internal sealed class ImagesGallery : UserControl
                 preview.Content = error is FileNotFoundException or DirectoryNotFoundException ? "图片文件缺失" : "图片无法读取";
                 ToolTip.SetTip(preview, error.Message);
             }
-            finally { Decoder.Release(); }
+            finally { ImagesCodec.Decoder.Release(); }
         }
     }
 }
