@@ -28,7 +28,7 @@ codesign --verify --deep --strict --verbose=2 "$app"
   cd "$app/Contents"
   shasum --status -a 256 -c Resources/ManagedSHA256.txt
 )
-python3 - "$app/Contents/MacOS/Mozhou.Mac" <<'PY'
+env -u DOTNET_ROOT -u DOTNET_ROOT_X64 -u DOTNET_ROOT_ARM64 python3 - "$app/Contents/MacOS/Mozhou.Mac" <<'PY'
 import subprocess, sys
 subprocess.run([sys.argv[1], '--verify-bundle'], check=True, timeout=90)
 PY

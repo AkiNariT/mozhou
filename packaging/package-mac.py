@@ -219,6 +219,10 @@ def bundle(app, files, modules, options):
         if links and not native(name):
             target.symlink_to("../Resources/Managed/" + name)
             target = managed / name
+        elif links and name != HOST:
+            # hostfxr resolves the entry assembly to its physical directory
+            # before probing for hostpolicy, CoreCLR and other native assets.
+            (managed / name).symlink_to("../../MacOS/" + name)
         shutil.copyfile(source, target)
         target.chmod(0o755 if native(name) else 0o644)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info_plist()))
@@ -248,6 +252,8 @@ def make_zip(app, archive, files, manifest, rid, signed, links):
     managed = prefix + "Resources/Managed/" if links else binaries
     targets = {binaries + name: ("../Resources/Managed/" + name).encode("utf-8")
                for name in files if links and not native(name)}
+    targets.update({managed + name: ("../../MacOS/" + name).encode("utf-8")
+                    for name in files if links and native(name) and name != HOST})
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for file in sorted(app.rglob("*")):
             if not file.is_symlink() and file.is_dir():
@@ -269,6 +275,7 @@ def make_zip(app, archive, files, manifest, rid, signed, links):
 
     with zipfile.ZipFile(archive) as z:
         require(len(z.infolist()) == len(hashes) and set(z.namelist()) == hashes.keys(), "ZIP contents mismatch")
+        require(targets.keys() <= hashes.keys(), "Missing .NET runtime links")
         require(plistlib.loads(z.read(prefix + "Info.plist")) == info_plist(), "Invalid Info.plist")
         require(z.read(prefix + "Resources/Mozhou.icns") == icon_bytes(), "Invalid icon")
         resource = "Resources/ManagedSHA256.txt"
